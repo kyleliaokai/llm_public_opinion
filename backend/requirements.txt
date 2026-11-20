@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy>=2
+pymysql
+cryptography
+pydantic-settings
+numpy
+apscheduler<4
+pyyaml
+httpx
+pytest

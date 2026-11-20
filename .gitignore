@@ -17,3 +17,4 @@ __pycache__/
 backend/local.db
 *.db-journal
 .DS_Store
+backend/.venv/
