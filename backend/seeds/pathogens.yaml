@@ -1,0 +1,42 @@
+# 病原字典初始数据：仅首次启动导入，之后在界面维护。
+# sort 决定颜色槽位与展示顺序；color 为空的病原在多序列图中折叠为「其他」。
+- {code: influenza, name_zh: 流感, name_en: Influenza, category: respiratory, color: "#2a78d6",
+   aliases: [流感, 甲流, 乙流, 甲型流感, 乙型流感, influenza, gripe, flu, h1n1, h3n2]}
+- {code: covid19, name_zh: 新冠, name_en: COVID-19, category: respiratory, color: "#eb6834",
+   aliases: [新冠, 新冠病毒, 新型冠状病毒, 冠状, covid-19, covid, coronavirus, coronavírus, sars-cov-2, omicron]}
+- {code: chikungunya, name_zh: 基孔肯雅热, name_en: Chikungunya, category: vector_borne, color: "#1baf7a",
+   aliases: [基孔肯雅, 基孔肯雅热, chikungunya]}
+- {code: dengue, name_zh: 登革热, name_en: Dengue, category: vector_borne, color: "#eda100",
+   aliases: [登革热, dengue]}
+- {code: rsv, name_zh: 呼吸道合胞病毒, name_en: RSV, category: respiratory, color: "#e87ba4",
+   aliases: [呼吸道合胞病毒, rsv, vsr, vírus sincicial respiratório]}
+- {code: avian_flu, name_zh: 禽流感, name_en: Avian influenza, category: respiratory, color: "#008300",
+   aliases: [禽流感, h5n1, h7n9, avian influenza, gripe aviária]}
+- {code: hmpv, name_zh: 人偏肺病毒, name_en: hMPV, category: respiratory, color: "#6250d6",
+   aliases: [人偏肺病毒, hmpv]}
+- {code: mycoplasma, name_zh: 肺炎支原体, name_en: Mycoplasma pneumoniae, category: respiratory, color: null,
+   aliases: [肺炎支原体, mycoplasma]}
+- {code: rhinovirus, name_zh: 鼻病毒, name_en: Rhinovirus, category: respiratory, color: null,
+   aliases: [鼻病毒, rhinovirus, rinovírus]}
+- {code: adenovirus, name_zh: 腺病毒, name_en: Adenovirus, category: respiratory, color: null,
+   aliases: [腺病毒, adenovirus, adenovírus]}
+- {code: parainfluenza, name_zh: 副流感, name_en: Parainfluenza, category: respiratory, color: null,
+   aliases: [副流感, parainfluenza]}
+- {code: bocavirus, name_zh: 博卡病毒, name_en: Bocavirus, category: respiratory, color: null,
+   aliases: [博卡病毒, bocavirus]}
+- {code: enterovirus, name_zh: 肠道病毒, name_en: Enterovirus, category: enteric, color: null,
+   aliases: [肠道病毒, enterovirus]}
+- {code: rotavirus, name_zh: 轮状病毒, name_en: Rotavirus, category: enteric, color: null,
+   aliases: [轮状病毒, rotavirus, rotavírus]}
+- {code: measles, name_zh: 麻疹, name_en: Measles, category: respiratory, color: null,
+   aliases: [麻疹, measles, sarampo]}
+- {code: mumps, name_zh: 流行性腮腺炎, name_en: Mumps, category: respiratory, color: null,
+   aliases: [腮腺炎, mumps, caxumba]}
+- {code: rubella, name_zh: 风疹, name_en: Rubella, category: respiratory, color: null,
+   aliases: [风疹, rubella, rubéola]}
+- {code: varicella, name_zh: 水痘, name_en: Varicella, category: respiratory, color: null,
+   aliases: [水痘, varicella, varicela]}
+- {code: yellow_fever, name_zh: 黄热病, name_en: Yellow fever, category: vector_borne, color: null,
+   aliases: [黄热病, yellow fever, febre amarela]}
+- {code: hiv, name_zh: 艾滋病, name_en: HIV/AIDS, category: other, color: null,
+   aliases: [艾滋病, hiv, aids]}
