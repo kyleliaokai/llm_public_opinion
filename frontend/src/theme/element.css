@@ -1,0 +1,23 @@
+/* Element Plus re-skinned to the A tokens */
+:root {
+  --el-color-primary: #0e1726;
+  --el-color-primary-light-3: #3e4757;
+  --el-color-primary-light-5: #6e7581;
+  --el-color-primary-light-7: #9fa3ab;
+  --el-color-primary-light-8: #b7bac0;
+  --el-color-primary-light-9: #f1f3f6;
+  --el-color-primary-dark-2: #0b121e;
+  --el-color-danger: #e5484d;
+  --el-border-color: #e6e8ec;
+  --el-border-color-light: #e6e8ec;
+  --el-border-color-lighter: #eef0f3;
+  --el-text-color-primary: #0e1726;
+  --el-text-color-regular: #3a4354;
+  --el-text-color-secondary: #5b6475;
+  --el-text-color-placeholder: #8a93a3;
+  --el-border-radius-base: 6px;
+  --el-font-family: var(--font);
+  --el-font-size-base: 13px;
+}
+.el-select__wrapper { box-shadow: 0 0 0 1px var(--line) inset; min-height: 30px; }
+.el-tag.el-tag--info { background: var(--track); border-color: transparent; color: var(--ink); }

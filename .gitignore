@@ -19,3 +19,5 @@ backend/local.db
 .DS_Store
 backend/.venv/
 scripts/.cache/
+frontend/test-results/
+frontend/playwright-report/
