@@ -21,11 +21,6 @@ def normalizer(engine):
     return load_normalizer(engine)
 
 
-@pytest.fixture
-def client(tmp_path):
-    app = create_app(Settings(sync_enabled=False, local_db_path=str(tmp_path / "t.db")))
-    with TestClient(app) as c:
-        yield c
 
 
 from sqlalchemy import func, select  # noqa: E402
@@ -67,3 +62,11 @@ def last_sync_log(engine):
     t = schema.sync_log
     with engine.connect() as c:
         return c.execute(select(t).order_by(t.c.id.desc()).limit(1)).first()
+
+
+@pytest.fixture
+def client(synced_engine):
+    path = synced_engine.url.database
+    app = create_app(Settings(sync_enabled=False, local_db_path=path))
+    with TestClient(app) as c:
+        yield c

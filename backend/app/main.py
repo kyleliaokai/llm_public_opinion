@@ -4,8 +4,11 @@ from contextlib import asynccontextmanager
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 
+from app.api import meta as meta_api
+from app.api import opinions as opinions_api
 from app.core.config import Settings
 from app.dicts.seed import SEEDS_DIR, seed_dicts
+from app.providers.volume import MockVolumeProvider
 from app.store.db import init_schema, make_engine
 from app.sync.runner import cache_is_empty, run_sync
 from app.sync.source import MySQLSource
@@ -48,6 +51,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="舆情多智能体研判平台", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
+    app.state.volume = MockVolumeProvider(engine)
+    app.include_router(meta_api.router)
+    app.include_router(opinions_api.router)
 
     @app.get("/api/health")
     def health():

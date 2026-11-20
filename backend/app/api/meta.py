@@ -1,0 +1,53 @@
+from fastapi import APIRouter, Depends, Request
+
+from app.api.deps import get_as_of
+from app.core.envelope import envelope
+from app.core.filters import FilterContext, Filters, parse_filters
+from app.dicts.repo import list_countries, list_pathogens, list_provinces
+from app.store.db import meta_get
+
+router = APIRouter(prefix="/api/meta", tags=["meta"])
+
+
+def _range_only(ctx: FilterContext) -> Filters:
+    return Filters((), None, None, ctx.filters.start, ctx.filters.end)
+
+
+@router.get("/as-of")
+def as_of(request: Request):
+    engine = request.app.state.engine
+    rows = meta_get(engine, "daily_count_rows")
+    data = {
+        "as_of": get_as_of(engine, request.app.state.settings).isoformat(),
+        "last_sync_at": meta_get(engine, "last_sync_at"),
+        "last_sync_status": meta_get(engine, "last_sync_status"),
+        "daily_count_rows": int(rows) if rows else 0,
+    }
+    return envelope(data, source="real", as_of=get_as_of(engine, request.app.state.settings))
+
+
+@router.get("/pathogens")
+def pathogens(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    volume = request.app.state.volume
+    vol = volume.by_pathogen(_range_only(ctx))
+    data = [{k: p[k] for k in ("code", "name_zh", "name_en", "category", "color", "sort")} | {"volume": vol.get(p["code"], 0)}
+            for p in list_pathogens(request.app.state.engine)]
+    return envelope(data, source=volume.source, as_of=ctx.as_of, note=ctx.note)
+
+
+@router.get("/countries")
+def countries(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    volume = request.app.state.volume
+    vol = volume.by_country(_range_only(ctx))
+    data = [{k: c[k] for k in ("iso3", "name_zh", "name_en", "continent", "lon", "lat")} | {"volume": vol.get(c["iso3"], 0)}
+            for c in list_countries(request.app.state.engine)]
+    return envelope(data, source=volume.source, as_of=ctx.as_of, note=ctx.note)
+
+
+@router.get("/provinces")
+def provinces(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    volume = request.app.state.volume
+    vol = volume.by_province(_range_only(ctx))
+    data = [{k: p[k] for k in ("code", "name_zh", "short_name")} | {"volume": vol.get(p["code"], 0)}
+            for p in list_provinces(request.app.state.engine)]
+    return envelope(data, source=volume.source, as_of=ctx.as_of, note=ctx.note)
