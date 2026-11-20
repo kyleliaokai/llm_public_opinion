@@ -1,24 +1,65 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import FilterBar from './FilterBar.vue'
 import TopNav from './TopNav.vue'
-import { apiGet } from '@/api/client'
+import { useFiltersStore } from '@/stores/filters'
+import { useMetaStore } from '@/stores/meta'
 
-const asOf = ref<string | null>(null)
+const route = useRoute()
+const router = useRouter()
+const filters = useFiltersStore()
+const meta = useMetaStore()
+const initError = ref<string | null>(null)
+const showFilters = computed(() => route.meta.filters === true)
+
+const same = (a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify(a) === JSON.stringify(b)
+const routeQuery = () => Object.fromEntries(Object.entries(route.query).filter(([, v]) => typeof v === 'string')) as Record<string, string>
+
 onMounted(async () => {
   try {
-    asOf.value = (await apiGet<{ as_of: string }>('/api/meta/as-of')).data.as_of
-  } catch { /* banner handled in later tasks */ }
+    await router.isReady()
+    const asOf = await meta.loadAsOf()
+    filters.applyQuery(route.query, asOf)
+    void meta.loadOptions({ start: filters.start, end: filters.end })
+  } catch (e) {
+    initError.value = e instanceof Error ? e.message : String(e)
+  }
+})
+
+// state -> URL
+watch(() => filters.toQuery(), (q) => {
+  if (filters.ready && !same(q, routeQuery())) router.replace({ query: q })
+}, { deep: true })
+
+// URL -> state (back/forward, pasted links within the SPA)
+watch(() => route.query, () => {
+  if (filters.ready && meta.asOf && !same(filters.toQuery(), routeQuery())) filters.applyQuery(route.query, meta.asOf)
+})
+
+// option volumes follow the time range
+watch(() => [filters.start, filters.end], ([start, end]) => {
+  if (filters.ready) void meta.loadOptions({ start, end })
 })
 </script>
 
 <template>
   <div class="shell">
-    <TopNav :as-of="asOf" />
-    <main class="content"><router-view /></main>
+    <TopNav :as-of="meta.asOf" />
+    <div v-if="meta.info?.last_sync_status === 'failed'" class="banner">
+      数据同步失败，当前显示 {{ meta.info.last_sync_at ?? '上一次成功同步' }} 时的数据
+    </div>
+    <FilterBar v-if="showFilters && filters.ready" />
+    <main class="content">
+      <div v-if="initError" class="init-error">无法连接后端服务：{{ initError }}</div>
+      <router-view v-else-if="filters.ready" />
+    </main>
   </div>
 </template>
 
 <style scoped>
 .shell { min-height: 100%; display: flex; flex-direction: column; }
 .content { flex: 1; }
+.banner { padding: 8px 20px; background: var(--mock-bg); color: var(--mock-fg); font-size: 12px; border-bottom: 1px solid var(--line); }
+.init-error { padding: 80px 20px; text-align: center; color: var(--alert); }
 </style>
