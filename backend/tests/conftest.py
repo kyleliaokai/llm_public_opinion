@@ -26,3 +26,44 @@ def client(tmp_path):
     app = create_app(Settings(sync_enabled=False, local_db_path=str(tmp_path / "t.db")))
     with TestClient(app) as c:
         yield c
+
+
+from sqlalchemy import func, select  # noqa: E402
+
+from app.store import schema  # noqa: E402
+from app.sync.runner import run_sync  # noqa: E402
+from tests.fixtures import DOMESTIC, OVERSEAS, WARNING, FakeSource  # noqa: E402
+
+
+@pytest.fixture
+def synced_engine(engine):
+    run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING))
+    return engine
+
+
+def _where(table, eq):
+    return [table.c[k] == v for k, v in eq.items()]
+
+
+def count(engine, table, **eq):
+    t = schema.metadata.tables[table]
+    with engine.connect() as c:
+        return c.execute(select(func.count()).select_from(t).where(*_where(t, eq))).scalar()
+
+
+def one(engine, table, **eq):
+    t = schema.metadata.tables[table]
+    with engine.connect() as c:
+        return c.execute(select(t).where(*_where(t, eq))).first()
+
+
+def pending(engine, kind, alias_raw):
+    t = schema.alias_pending
+    with engine.connect() as c:
+        return c.execute(select(t.c.count).where(t.c.kind == kind, t.c.alias_raw == alias_raw)).scalar()
+
+
+def last_sync_log(engine):
+    t = schema.sync_log
+    with engine.connect() as c:
+        return c.execute(select(t).order_by(t.c.id.desc()).limit(1)).first()

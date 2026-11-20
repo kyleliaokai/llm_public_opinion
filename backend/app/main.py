@@ -1,19 +1,53 @@
+import logging
 from contextlib import asynccontextmanager
 
+from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 
 from app.core.config import Settings
+from app.dicts.seed import SEEDS_DIR, seed_dicts
+from app.store.db import init_schema, make_engine
+from app.sync.runner import cache_is_empty, run_sync
+from app.sync.source import MySQLSource
+
+log = logging.getLogger(__name__)
+
+
+def _start_scheduler(app: FastAPI) -> BackgroundScheduler:
+    settings: Settings = app.state.settings
+    engine = app.state.engine
+
+    def job():
+        result = run_sync(engine, MySQLSource(settings))
+        log.info("sync finished: %s", result)
+
+    sched = BackgroundScheduler(daemon=True)
+    sched.add_job(job, "interval", minutes=settings.sync_interval_minutes, id="sync",
+                  max_instances=1, coalesce=True)
+    if cache_is_empty(engine):
+        sched.add_job(job, id="sync-initial", max_instances=1)
+    sched.start()
+    return sched
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    engine = make_engine(settings.local_db_path)
+    init_schema(engine)
+    seed_dicts(engine, SEEDS_DIR)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        yield
+        sched = _start_scheduler(app) if settings.sync_enabled and not settings.offline else None
+        try:
+            yield
+        finally:
+            if sched:
+                sched.shutdown(wait=False)
 
     app = FastAPI(title="舆情多智能体研判平台", lifespan=lifespan)
     app.state.settings = settings
+    app.state.engine = engine
 
     @app.get("/api/health")
     def health():
