@@ -1,0 +1,187 @@
+from dataclasses import replace
+from datetime import date, timedelta
+
+from fastapi import APIRouter, Depends, Request
+
+from app.analytics.surge import BASELINE, WINDOW, surge_stat
+from app.core.envelope import envelope
+from app.core.filters import FilterContext, Filters, parse_filters
+from app.dicts.repo import list_countries, list_pathogens, list_provinces
+from app.providers.volume import VolumeProvider
+from app.providers.warning import alarm_history, alarm_label, current_alarms
+
+router = APIRouter(prefix="/api/overview", tags=["overview"])
+
+SPARK_POINTS = 30
+WEEKLY_AFTER_DAYS = 120
+SURGE_TOP = 20
+
+
+def _buckets(f: Filters) -> list[tuple[date, date]]:
+    """Day buckets for ranges <= 90 days, otherwise Monday-based weeks; last SPARK_POINTS only."""
+    days = (f.end - f.start).days + 1
+    out: list[tuple[date, date]] = []
+    if days <= 90:
+        out = [(f.start + timedelta(days=i),) * 2 for i in range(days)]
+    else:
+        d = f.start
+        while d <= f.end:
+            wk_end = min(d + timedelta(days=6 - d.weekday()), f.end)
+            out.append((d, wk_end))
+            d = wk_end + timedelta(days=1)
+    return out[-SPARK_POINTS:]
+
+
+def _prev(f: Filters) -> Filters:
+    span = (f.end - f.start).days + 1
+    return replace(f, start=f.start - timedelta(days=span), end=f.start - timedelta(days=1))
+
+
+def _active_countries(v: VolumeProvider, f: Filters) -> int:
+    return sum(1 for x in v.by_country(f).values() if x > 0)
+
+
+def _active_pathogens(v: VolumeProvider, f: Filters) -> int:
+    return sum(1 for x in v.by_pathogen(f).values() if x > 0)
+
+
+def _pct(cur: float, prev: float) -> float | None:
+    return None if prev <= 0 else (cur - prev) / prev
+
+
+def _names(request: Request) -> tuple[dict, dict, dict]:
+    engine = request.app.state.engine
+    return ({c["iso3"]: c["name_zh"] for c in list_countries(engine)},
+            {p["code"]: p["name_zh"] for p in list_provinces(engine)},
+            {p["code"]: p for p in list_pathogens(engine)})
+
+
+@router.get("/kpis")
+def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    v: VolumeProvider = request.app.state.volume
+    f = ctx.filters
+    cnames, pnames, _ = _names(request)
+    buckets = _buckets(f)
+    world = replace(f, country=None, province=None)
+
+    vol, vol_prev = v.total(f), v.total(_prev(f))
+    place = pnames.get(f.province) or cnames.get(f.country) if f.country else None
+    alarms = current_alarms(request.app.state.engine)
+    hist = alarm_history(request.app.state.engine, SPARK_POINTS)
+    countries_now = _active_countries(v, world)
+    pathogens_now = _active_pathogens(v, f)
+
+    data = [
+        {"key": "volume", "label": f"{place}舆情声量" if place else "全球舆情声量", "value": vol, "unit": "条",
+         "change": _pct(vol, vol_prev), "change_kind": "pct",
+         "spark": [v.total(replace(f, start=a, end=b)) for a, b in buckets], "source": v.source, "note": None},
+        {"key": "countries", "label": "覆盖国家/地区", "value": countries_now, "unit": "个",
+         "change": countries_now - _active_countries(v, _prev(world)), "change_kind": "abs",
+         "spark": [_active_countries(v, replace(world, start=a, end=b)) for a, b in buckets],
+         "source": v.source, "note": None},
+        {"key": "pathogens", "label": "活跃病原", "value": pathogens_now, "unit": "种",
+         "change": pathogens_now - _active_pathogens(v, _prev(f)), "change_kind": "abs",
+         "spark": [_active_pathogens(v, replace(f, start=a, end=b)) for a, b in buckets],
+         "source": v.source, "note": None},
+        {"key": "alarms", "label": "预警事件", "value": len(alarms), "unit": "起",
+         "change": (hist[-1] - hist[-2]) if len(hist) >= 2 else None, "change_kind": "abs",
+         "spark": hist, "source": "real", "note": alarm_label(alarms)},
+    ]
+    return envelope(data, source="mixed", as_of=ctx.as_of, note=ctx.note)
+
+
+def _surge_window(f: Filters) -> Filters:
+    return replace(f, start=f.end - timedelta(days=WINDOW + BASELINE - 1))
+
+
+def _region_surges(v: VolumeProvider, f: Filters, regions: list[tuple[str, str | None]]) -> list[dict]:
+    """regions: (country, province) pairs. Returns one row per (region, pathogen) with a surge stat."""
+    out = []
+    w = _surge_window(f)
+    for iso, pcode in regions:
+        _, series = v.daily(replace(w, country=iso, province=pcode))
+        for code, values in series.items():
+            s = surge_stat(values)
+            if s:
+                out.append({"country": iso, "province": pcode, "pathogen": code, **s})
+    return out
+
+
+def _surge_flags(rows: list[dict], key: str) -> set[str]:
+    return {r[key] for r in rows if r["is_surge"]}
+
+
+@router.get("/world")
+def world(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    v: VolumeProvider = request.app.state.volume
+    f = replace(ctx.filters, country=None, province=None)
+    cnames, _, _ = _names(request)
+    values = {iso: x for iso, x in v.by_country(f).items() if x > 0}
+    flags = _surge_flags(_region_surges(v, f, [(iso, None) for iso in values]), "country")
+    items = sorted(({"iso3": iso, "name": cnames.get(iso, iso), "value": x, "surge": iso in flags}
+                    for iso, x in values.items()), key=lambda i: -i["value"])
+    return envelope({"items": items, "max": max(values.values(), default=0)}, source=v.source, as_of=ctx.as_of,
+                    note=ctx.note)
+
+
+@router.get("/china")
+def china(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    v: VolumeProvider = request.app.state.volume
+    f = replace(ctx.filters, country="CHN", province=None)
+    _, pnames, _ = _names(request)
+    values = {code: x for code, x in v.by_province(f).items() if x > 0}
+    flags = _surge_flags(_region_surges(v, f, [("CHN", code) for code in values]), "province")
+    items = sorted(({"code": code, "name": pnames.get(code, code), "value": x, "surge": code in flags}
+                    for code, x in values.items()), key=lambda i: -i["value"])
+    return envelope({"items": items, "max": max(values.values(), default=0)}, source=v.source, as_of=ctx.as_of,
+                    note=ctx.note)
+
+
+@router.get("/trend")
+def trend(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    v: VolumeProvider = request.app.state.volume
+    f = ctx.filters
+    _, _, pmeta = _names(request)
+    dates, series = v.daily(f)
+    weekly = len(dates) > WEEKLY_AFTER_DAYS
+    if weekly:
+        keys: list[date] = []
+        index: dict[date, int] = {}
+        for d in dates:
+            wk = d - timedelta(days=d.weekday())
+            if wk not in index:
+                index[wk] = len(keys)
+                keys.append(wk)
+        buckets = {code: [0] * len(keys) for code in series}
+        for code, vals in series.items():
+            for d, x in zip(dates, vals):
+                buckets[code][index[d - timedelta(days=d.weekday())]] += x
+        series, labels = buckets, [k.isoformat() for k in keys]
+    else:
+        labels = [d.isoformat() for d in dates]
+    ordered = sorted(series, key=lambda c: pmeta[c]["sort"])
+    data = {"granularity": "week" if weekly else "day", "dates": labels,
+            "series": [{"pathogen": c, "name": pmeta[c]["name_zh"], "color": pmeta[c]["color"], "values": series[c]}
+                       for c in ordered]}
+    return envelope(data, source=v.source, as_of=ctx.as_of, note=ctx.note)
+
+
+@router.get("/surges")
+def surges(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    v: VolumeProvider = request.app.state.volume
+    f = ctx.filters
+    cnames, pnames, pmeta = _names(request)
+    if f.country == "CHN":
+        codes = [f.province] if f.province else [c for c, x in v.by_province(f).items() if x > 0]
+        regions = [("CHN", c) for c in codes]
+    elif f.country:
+        regions = [(f.country, None)]
+    else:
+        regions = [(iso, None) for iso, x in v.by_country(f).items() if x > 0]
+    rows = [r for r in _region_surges(v, f, regions) if r["is_surge"]]
+    rows.sort(key=lambda r: -r["ratio"])
+    data = [{"country": r["country"], "country_name": cnames.get(r["country"]), "province": r["province"],
+             "province_name": pnames.get(r["province"]) if r["province"] else None, "pathogen": r["pathogen"],
+             "pathogen_name": pmeta[r["pathogen"]]["name_zh"], "ratio": r["ratio"], "z": r["z"],
+             "recent": r["recent"], "baseline": r["baseline"]} for r in rows[:SURGE_TOP]]
+    return envelope(data, source=v.source, as_of=ctx.as_of, note=ctx.note)

@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app.api import meta as meta_api
 from app.api import opinions as opinions_api
+from app.api import overview as overview_api
 from app.core.config import Settings
 from app.dicts.seed import SEEDS_DIR, seed_dicts
 from app.providers.volume import MockVolumeProvider
@@ -54,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.volume = MockVolumeProvider(engine)
     app.include_router(meta_api.router)
     app.include_router(opinions_api.router)
+    app.include_router(overview_api.router)
 
     @app.get("/api/health")
     def health():
