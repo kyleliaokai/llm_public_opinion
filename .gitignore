@@ -1,0 +1,19 @@
+# secrets
+.env
+.env.*
+!.env.example
+副本*.docx
+.~*
+
+# brainstorm companion
+.superpowers/
+
+# build / deps
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+backend/local.db
+*.db-journal
+.DS_Store
