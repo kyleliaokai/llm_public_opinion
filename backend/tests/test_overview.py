@@ -47,3 +47,44 @@ def test_surges_sorted(client):
     d = client.get("/api/overview/surges").json()["data"]
     assert d == sorted(d, key=lambda x: -x["ratio"])
     assert len(d) <= 20
+
+
+def test_stationary_noise_is_not_a_surge():
+    import numpy as np
+    rng = np.random.default_rng(7)
+    flagged = sum(bool(surge_stat(list(100 * rng.lognormal(0, 0.15, 35)))["is_surge"]) for _ in range(500))
+    assert flagged / 500 < 0.02
+
+
+def test_seasonal_ramp_is_not_a_surge():
+    import numpy as np
+    rng = np.random.default_rng(3)
+    flagged = 0
+    for _ in range(200):  # +100% over 35 days with weekend dips, no jump (observed mock US respiratory ramp)
+        ramp = [100 * (1 + 0.03 * i) * (0.85 if i % 7 in (5, 6) else 1.0) * rng.lognormal(0, 0.15) for i in range(35)]
+        flagged += bool(surge_stat(ramp)["is_surge"])
+    assert flagged / 200 < 0.05
+
+
+def test_jump_on_top_of_ramp_is_a_surge():
+    ramp = [100 * (1 + 0.01 * i) for i in range(28)] + [300.0] * 7
+    s = surge_stat(ramp)
+    assert s["is_surge"] is True and s["ratio"] > 2
+
+
+def test_small_counts_are_not_surges():
+    import numpy as np
+    rng = np.random.default_rng(11)
+    flagged = sum(bool((surge_stat(list(rng.poisson(1.2, 35).astype(float))) or {}).get("is_surge")) for _ in range(300))
+    assert flagged / 300 < 0.02
+    assert surge_stat([1.0] * 28 + [4.0] * 7)["is_surge"] is False  # +300% but only 28 posts in a week
+
+
+def test_china_surges_are_rare_on_mock_noise(client):
+    items = client.get("/api/overview/china").json()["data"]["items"]
+    assert sum(i["surge"] for i in items) <= max(3, len(items) // 10)
+
+
+def test_world_surges_are_rare_on_mock_noise(client):
+    items = client.get("/api/overview/world").json()["data"]["items"]
+    assert sum(i["surge"] for i in items) <= max(3, len(items) // 10)

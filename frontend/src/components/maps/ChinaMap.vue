@@ -90,7 +90,7 @@ function onClick(p: any) {
 .china-map { position: relative; }
 .back { position: absolute; top: 0; left: 0; z-index: 2; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; color: var(--ink); }
 .back:hover { border-color: var(--ink); }
-.surge-legend { position: absolute; left: 130px; bottom: 2px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--ink-2); }
+.surge-legend { position: absolute; left: 0; bottom: 26px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--ink-2); }
 .surge-legend b { width: 8px; height: 8px; border-radius: 50%; background: var(--alert); }
 .map-err { padding: 60px; text-align: center; color: var(--ink-3); }
 </style>

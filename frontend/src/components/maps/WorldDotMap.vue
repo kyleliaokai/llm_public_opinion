@@ -50,13 +50,19 @@ const rings = computed(() => props.items.filter((i) => i.surge).map((i) => {
   return c ? { iso: i.iso3, x: c[0], y: c[1], r: 6 + 14 * Math.sqrt(i.value / Math.max(props.max, 1)) } : null
 }).filter((r): r is NonNullable<typeof r> => r !== null))
 
-const labels = computed(() => [...props.items].sort((a, b) => b.value - a.value).slice(0, 3).map((i, n) => {
-  const c = centroid(i.iso3)
-  if (!c) return null
-  const dx = c[0] > W * 0.8 ? -40 : 34
-  const dy = -26 - n * 4
-  return { iso: i.iso3, x: c[0], y: c[1], lx: c[0] + dx, ly: c[1] + dy, anchor: dx < 0 ? 'end' : 'start', text: `${i.name} ${formatVolume(i.value)}` }
-}).filter((l): l is NonNullable<typeof l> => l !== null))
+// Leader-line labels for the top 3 countries; placed in the emptier ocean side and stacked to avoid overlap.
+const labels = computed(() => {
+  const out: { iso: string; x: number; y: number; lx: number; ly: number; anchor: 'start' | 'end'; text: string }[] = []
+  for (const i of [...props.items].sort((a, b) => b.value - a.value).slice(0, 3)) {
+    const c = centroid(i.iso3)
+    if (!c) continue
+    const right = c[0] < W * 0.62
+    let ly = Math.max(c[1] - 34, 16)
+    while (out.some((o) => Math.abs(o.ly - ly) < 18 && Math.abs(o.lx - (right ? c[0] + 46 : c[0] - 46)) < 160)) ly += 20
+    out.push({ iso: i.iso3, x: c[0], y: c[1], lx: right ? c[0] + 46 : c[0] - 46, ly, anchor: right ? 'start' : 'end', text: `${i.name} ${formatVolume(i.value)}` })
+  }
+  return out
+})
 
 const hover = ref<{ x: number; y: number; item: WorldItem | null; iso: string } | null>(null)
 const box = ref<HTMLDivElement>()
@@ -89,8 +95,9 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
           <circle :cx="r.x" :cy="r.y" r="2.5" :fill="STATUS.alert" />
         </g>
         <g v-for="l in labels" :key="l.iso">
-          <line :x1="l.x" :y1="l.y" :x2="l.lx" :y2="l.ly + 3" :stroke="INK" stroke-width="0.6" />
-          <text :x="l.lx + (l.anchor === 'end' ? -3 : 3)" :y="l.ly" :text-anchor="l.anchor" class="lbl">{{ l.text }}</text>
+          <circle :cx="l.x" :cy="l.y" r="2" :fill="INK" />
+          <polyline :points="`${l.x},${l.y} ${l.lx},${l.ly + 4} ${l.lx + (l.anchor === 'end' ? -6 : 6)},${l.ly + 4}`" fill="none" :stroke="INK" stroke-width="0.7" />
+          <text :x="l.lx + (l.anchor === 'end' ? -9 : 9)" :y="l.ly + 8" :text-anchor="l.anchor" class="lbl">{{ l.text }}</text>
         </g>
       </g>
     </svg>

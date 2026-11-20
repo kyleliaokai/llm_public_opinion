@@ -4,7 +4,7 @@ const Placeholder = () => import('./views/PlaceholderView.vue')
 
 export const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/overview' },
-  { path: '/overview', name: 'overview', component: Placeholder, meta: { title: '全球态势', filters: true } },
+  { path: '/overview', name: 'overview', component: () => import('./views/overview/OverviewView.vue'), meta: { title: '全球态势', filters: true } },
   { path: '/ingest', component: Placeholder, meta: { title: '数据接入', milestone: 'M2' } },
   { path: '/veracity', component: Placeholder, meta: { title: '真伪与线索', milestone: 'M3' } },
   { path: '/warning', component: Placeholder, meta: { title: '预警预测', milestone: 'M2' } },
