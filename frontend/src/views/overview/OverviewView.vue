@@ -47,8 +47,10 @@ function onSelect(id: string) {
           :selected="filters.country" @select="onSelect" />
       </ChartCard>
       <div class="side">
-        <PathogenDonut />
-        <OpinionFeed />
+        <div class="side-inner">
+          <PathogenDonut />
+          <OpinionFeed />
+        </div>
       </div>
     </div>
     <div class="row bottom">
@@ -61,7 +63,11 @@ function onSelect(id: string) {
 <style scoped>
 .overview { display: flex; flex-direction: column; gap: var(--gap); padding: 14px 20px 24px; min-width: 1280px; }
 .row { display: grid; gap: var(--gap); }
-.main { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: start; }
-.side { display: flex; flex-direction: column; gap: var(--gap); }
+.main { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: stretch; }
+.main > :deep(.card) { height: 100%; }
+/* the map card sets the row height; the side column fits into it and the feed scrolls */
+.side { position: relative; min-height: 0; }
+.side-inner { position: absolute; inset: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.side-inner > :deep(.card:last-child) { flex: 1; min-height: 0; overflow: hidden; }
 .bottom { grid-template-columns: 2fr 1fr; }
 </style>

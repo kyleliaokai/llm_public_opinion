@@ -16,6 +16,7 @@ def test_pathogens_multilabel_and_unmatched(normalizer):
     assert codes == ["covid19"] and miss == ["sars"]
     assert normalizer.pathogens(None) == ([], [])
     assert normalizer.pathogens("基孔肯雅") == (["chikungunya"], [])
+    assert normalizer.pathogens("novo coronavírus") == (["covid19"], [])
 
 
 def test_region_resolution(normalizer):

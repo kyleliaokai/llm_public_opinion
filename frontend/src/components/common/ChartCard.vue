@@ -43,8 +43,8 @@ defineEmits<{ retry: [] }>()
 .card-h h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .card-h em { font-style: normal; font-size: 11px; color: var(--ink-3); }
 .sp { flex: 1; }
-.card-b { position: relative; padding: 10px 14px 14px; flex: 1; min-height: 0; }
-.state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; color: var(--ink-3); font-size: 12px; text-align: center; }
+.card-b { position: relative; padding: 10px 14px 14px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; color: var(--ink-3); font-size: 12px; text-align: center; }
 .state.err { color: var(--alert); }
 .state button { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 3px 12px; cursor: pointer; color: var(--ink); }
 .loading { position: absolute; inset: 0; background: rgba(255, 255, 255, .6); display: flex; align-items: center; justify-content: center; }

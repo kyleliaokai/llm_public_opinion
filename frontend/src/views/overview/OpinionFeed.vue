@@ -48,7 +48,7 @@ const tag = (code: string) => meta.pathogenByCode(code)?.name_zh ?? code
 </template>
 
 <style scoped>
-.feed { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow-y: auto; }
+.feed { list-style: none; margin: 0; padding: 0; position: absolute; inset: 10px 14px 14px; overflow-y: auto; }
 .opinion-item { padding: 8px 0; border-top: 1px solid var(--line-soft); }
 .opinion-item:first-child { border-top: none; padding-top: 0; }
 .fm { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-3); }

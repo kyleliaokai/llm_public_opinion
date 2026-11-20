@@ -3,7 +3,7 @@
 - {code: influenza, name_zh: 流感, name_en: Influenza, category: respiratory, color: "#2a78d6",
    aliases: [流感, 甲流, 乙流, 甲型流感, 乙型流感, influenza, gripe, flu, h1n1, h3n2]}
 - {code: covid19, name_zh: 新冠, name_en: COVID-19, category: respiratory, color: "#eb6834",
-   aliases: [新冠, 新冠病毒, 新型冠状病毒, 冠状, covid-19, covid, coronavirus, coronavírus, sars-cov-2, omicron]}
+   aliases: [新冠, 新冠病毒, 新型冠状病毒, 冠状, covid-19, covid, coronavirus, coronavírus, novo coronavírus, sars-cov-2, omicron]}
 - {code: chikungunya, name_zh: 基孔肯雅热, name_en: Chikungunya, category: vector_borne, color: "#1baf7a",
    aliases: [基孔肯雅, 基孔肯雅热, chikungunya]}
 - {code: dengue, name_zh: 登革热, name_en: Dengue, category: vector_borne, color: "#eda100",

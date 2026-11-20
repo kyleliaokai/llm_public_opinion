@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { INK, NO_DATA, SEQ_RAMP, STATUS } from '@/theme/chart'
 import { seqColor } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
@@ -66,6 +66,14 @@ const labels = computed(() => {
 
 const hover = ref<{ x: number; y: number; item: WorldItem | null; iso: string } | null>(null)
 const box = ref<HTMLDivElement>()
+// keep label text ~11px on screen whatever the rendered map width
+const scale = ref(1)
+let ro: ResizeObserver | undefined
+onMounted(() => {
+  ro = new ResizeObserver(([e]) => { scale.value = W / Math.max(e.contentRect.width, 1) })
+  ro.observe(box.value!)
+})
+onBeforeUnmount(() => ro?.disconnect())
 function onMove(e: MouseEvent) {
   const t = e.target as SVGElement
   const iso = t.dataset?.iso
@@ -97,7 +105,8 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
         <g v-for="l in labels" :key="l.iso">
           <circle :cx="l.x" :cy="l.y" r="2" :fill="INK" />
           <polyline :points="`${l.x},${l.y} ${l.lx},${l.ly + 4} ${l.lx + (l.anchor === 'end' ? -6 : 6)},${l.ly + 4}`" fill="none" :stroke="INK" stroke-width="0.7" />
-          <text :x="l.lx + (l.anchor === 'end' ? -9 : 9)" :y="l.ly + 8" :text-anchor="l.anchor" class="lbl">{{ l.text }}</text>
+          <text :x="l.lx + (l.anchor === 'end' ? -9 : 9)" :y="l.ly + 8" :text-anchor="l.anchor" class="lbl"
+            :style="{ fontSize: 11 * scale + 'px', strokeWidth: 3 * scale + 'px' }">{{ l.text }}</text>
         </g>
       </g>
     </svg>
@@ -119,7 +128,7 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
 .world-map { position: relative; width: 100%; }
 svg { width: 100%; height: auto; display: block; }
 .dot { cursor: pointer; }
-.lbl { font-size: 12px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.lbl { font-size: 11px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .legend { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: 2px; font-size: 11px; color: var(--ink-2); background: rgba(255, 255, 255, .85); padding: 2px 4px; border-radius: 4px; }
 .legend i { width: 14px; height: 6px; display: inline-block; }
 .legend span { margin: 0 4px; }
