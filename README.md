@@ -15,7 +15,7 @@
 | 支撑资源 | `/resources/knowledge`、`/models`、`/cases` | 模拟；南方 ILI 模型指标来自真实回测 |
 | 登录 | `/login` | — |
 
-快照用 `/tmp` 下的导出脚本从 `backend/local.db` 生成，只含公开舆情标题与统计数字，不含任何凭据。
+快照由 `scripts/export_snapshot.py` 从 `backend/local.db` 生成，只含公开舆情标题与统计数字，不含任何凭据。
 
 ## 目录
 
