@@ -1,7 +1,21 @@
 # 舆情多智能体研判平台 · 原型
 
 设计文档：`docs/superpowers/specs/2026-11-20-yuqing-prototype-design.md`
-当前进度：M1（项目骨架、数据层、全球态势页）。其余页面为占位，按 M2–M5 交付。
+
+**这是给开发同事参照的界面原型。** 8 个页面全部可点击浏览；除全球态势页走后端接口外，其余页面的数据都放在 `frontend/src/mock/` 里，不依赖后端。正式系统的接口、Dify 对接与测试由开发同事实现，`backend/` 仅供参考。
+
+| 页面 | 路由 | 数据 |
+|---|---|---|
+| 全球态势 / 大屏 | `/overview`、`/bigscreen` | 后端接口（声量模拟，舆情、预警真实） |
+| 数据接入（含字典管理） | `/ingest` | 真实快照 `mock/snapshot/ingest.json`、`pending.json` |
+| 真伪与线索 | `/veracity` | 原文与症状提及率为真实快照；真伪标签、置信度为模拟 |
+| 预警预测 | `/warning` | 真实快照 `mock/snapshot/warning.json`（flu_warning 全表） |
+| 智能体工作台 | `/agent` | 演示剧本 `mock/agent.ts`，按 Dify 流式事件编排 |
+| 报告中心 / 阅读页 | `/reports`、`/reports/:id` | 模拟 `mock/reports.ts` |
+| 支撑资源 | `/resources/knowledge`、`/models`、`/cases` | 模拟；南方 ILI 模型指标来自真实回测 |
+| 登录 | `/login` | — |
+
+快照用 `/tmp` 下的导出脚本从 `backend/local.db` 生成，只含公开舆情标题与统计数字，不含任何凭据。
 
 ## 目录
 

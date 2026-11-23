@@ -33,7 +33,7 @@ const isOverview = computed(() => route.path === '/overview')
     </router-link>
     <nav class="nav">
       <router-link v-for="it in items" :key="it.to" :to="{ path: it.to, query }" class="nav-item"
-        :class="{ on: route.path === it.to }">{{ it.label }}</router-link>
+        :class="{ on: route.path === it.to || route.meta.nav === it.to }">{{ it.label }}</router-link>
       <el-dropdown trigger="hover" placement="bottom-start">
         <span class="nav-item" :class="{ on: onResources }">支撑资源 ▾</span>
         <template #dropdown>
@@ -50,9 +50,16 @@ const isOverview = computed(() => route.path === '/overview')
       <button class="ghost" :class="{ active: app.demoMode }" @click="app.toggleDemo()">
         演示模式{{ app.demoMode ? '·开' : '' }}
       </button>
-      <el-tooltip v-if="isOverview" content="大屏模式将在 M5 提供" placement="bottom">
-        <button class="solid" disabled>⤢ 大屏</button>
-      </el-tooltip>
+      <router-link v-if="isOverview" :to="{ path: '/bigscreen', query }" class="solid">大屏</router-link>
+      <el-dropdown trigger="click">
+        <span class="user">王研究员</span>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item disabled>管理员</el-dropdown-item>
+            <el-dropdown-item divided><router-link to="/login">退出登录</router-link></el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </div>
   </header>
 </template>
@@ -72,6 +79,7 @@ const isOverview = computed(() => route.path === '/overview')
 .ghost, .solid { height: 28px; padding: 0 10px; border-radius: 6px; font-size: 12px; cursor: pointer; }
 .ghost { border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .ghost.active { border-color: var(--ink); }
-.solid { border: 1px solid var(--ink); background: var(--ink); color: #fff; }
+.solid { border: 1px solid var(--ink); background: var(--ink); color: #fff; display: inline-flex; align-items: center; }
+.user { font-size: 12.5px; color: var(--ink); cursor: pointer; padding: 4px 8px; border-left: 1px solid var(--line); outline: none; }
 .solid:disabled { opacity: .45; cursor: not-allowed; }
 </style>

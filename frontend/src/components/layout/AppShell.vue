@@ -13,6 +13,7 @@ const meta = useMetaStore()
 const initError = ref<string | null>(null)
 const notice = ref<string | null>(null)
 const showFilters = computed(() => route.meta.filters === true)
+const bare = computed(() => route.meta.bare === true)
 
 const same = (a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify(a) === JSON.stringify(b)
 const routeQuery = () => Object.fromEntries(Object.entries(route.query).filter(([, v]) => typeof v === 'string')) as Record<string, string>
@@ -54,7 +55,10 @@ watch(() => [filters.start, filters.end], ([start, end]) => {
 </script>
 
 <template>
-  <div class="shell">
+  <div v-if="bare" class="bare">
+    <router-view v-if="filters.ready || route.path === '/login'" />
+  </div>
+  <div v-else class="shell">
     <TopNav :as-of="meta.asOf" />
     <div v-if="meta.info?.last_sync_status === 'failed'" class="banner">
       数据同步失败，当前显示 {{ meta.info.last_sync_at ?? '上一次成功同步' }} 时的数据
