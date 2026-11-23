@@ -39,7 +39,7 @@ function onSelect(id: string) {
     <div class="row main">
       <CountryRanking :rows="rows" :mode="isChina ? 'china' : 'world'" :selected="selectedId" :source="layer.meta.value?.source"
         :loading="layer.loading.value" :error="layer.error.value" @select="onSelect" @retry="layer.reload()" />
-      <ChartCard :title="isChina ? '中国舆情态势' : '全球舆情态势'" subtitle="按声量着色 · 对数刻度" :source="layer.meta.value?.source"
+      <ChartCard :title="isChina ? '中国舆情态势' : '全球舆情态势'" subtitle="按声量分级着色" :source="layer.meta.value?.source"
         :note="layer.meta.value?.note" :loading="layer.loading.value" :error="layer.error.value" @retry="layer.reload()">
         <ChinaMap v-if="isChina" :items="china.data.value?.items ?? []" :max="china.data.value?.max ?? 0"
           :selected="filters.province" @select="(c) => filters.setProvince(c)" @back="filters.setCountry(null)" />

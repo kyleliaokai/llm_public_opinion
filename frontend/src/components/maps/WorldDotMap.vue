@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { INK, NO_DATA, SEQ_RAMP, STATUS } from '@/theme/chart'
-import { seqColor } from '@/utils/colors'
+import { INK, NO_DATA } from '@/theme/chart'
+import { volumeBreaks, volumeColor } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 import { loadWorldDots, mapHeight, project, type WorldDots } from './project'
+import VolumeLegend from './VolumeLegend.vue'
 
 export interface WorldItem { iso3: string; name: string; value: number; surge: boolean }
 
@@ -20,7 +21,7 @@ onMounted(async () => {
 const H = computed(() => (geo.value ? mapHeight(W, geo.value.bounds) : 372))
 const byIso = computed(() => new Map(props.items.map((i) => [i.iso3, i])))
 const radius = computed(() => (geo.value ? (W / (geo.value.bounds.lonMax - geo.value.bounds.lonMin)) * geo.value.step * 0.36 : 1.5))
-const denom = computed(() => Math.log1p(Math.max(props.max, 1)))
+const breaks = computed(() => volumeBreaks(props.items.map((i) => i.value)))
 
 const dots = computed(() => {
   const g = geo.value
@@ -29,12 +30,8 @@ const dots = computed(() => {
     const iso = g.isos[k]
     const it = byIso.value.get(iso)
     const [x, y] = project(lon, lat, W, H.value, g.bounds)
-    let fill = it && it.value > 0 ? seqColor(Math.log1p(it.value) / denom.value) : NO_DATA
-    let opacity = 1
-    if (props.selected) {
-      if (iso === props.selected) fill = INK
-      else opacity = 0.35
-    }
+    const fill = it && it.value > 0 ? volumeColor(it.value, breaks.value) : NO_DATA
+    const opacity = props.selected && iso !== props.selected ? 0.3 : 1
     return { x, y, iso, fill, opacity }
   })
 })
@@ -99,8 +96,9 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
       </g>
       <g pointer-events="none">
         <g v-for="r in rings" :key="r.iso">
-          <circle :cx="r.x" :cy="r.y" :r="r.r" :fill="STATUS.alert" fill-opacity="0.10" :stroke="STATUS.alert" stroke-width="1" />
-          <circle :cx="r.x" :cy="r.y" r="2.5" :fill="STATUS.alert" />
+          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" stroke="#fff" stroke-width="3.5" />
+          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="INK" stroke-width="1.4" />
+          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="INK" stroke-width="1" class="pulse" />
         </g>
         <g v-for="l in labels" :key="l.iso">
           <circle :cx="l.x" :cy="l.y" r="2" :fill="INK" />
@@ -110,16 +108,12 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
         </g>
       </g>
     </svg>
-    <div class="legend">
-      <span>低</span>
-      <i v-for="c in SEQ_RAMP" :key="c" :style="{ background: c }"></i>
-      <span>高</span>
-      <span class="surge"><b></b>声量突增</span>
-    </div>
+    <VolumeLegend class="legend" :breaks="breaks" />
     <div v-if="hover" class="tip" :style="{ left: hover.x + 12 + 'px', top: hover.y + 12 + 'px' }">
       <b>{{ nameOf(hover.iso) }}</b>
       <span class="num">{{ hover.item ? formatVolume(hover.item.value) + ' 条' : '暂无数据' }}</span>
       <em v-if="hover.item?.surge">▲ 突增</em>
+      <i v-if="hover.item" class="sw" :style="{ background: volumeColor(hover.item.value, breaks) }"></i>
     </div>
   </div>
 </template>
@@ -129,12 +123,12 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
 svg { width: 100%; height: auto; display: block; }
 .dot { cursor: pointer; }
 .lbl { font-size: 11px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
-.legend { position: absolute; left: 0; bottom: 0; display: flex; align-items: center; gap: 2px; font-size: 11px; color: var(--ink-2); background: rgba(255, 255, 255, .85); padding: 2px 4px; border-radius: 4px; }
-.legend i { width: 14px; height: 6px; display: inline-block; }
-.legend span { margin: 0 4px; }
-.legend .surge { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; }
-.legend .surge b { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--alert); background: rgba(229, 72, 77, .1); }
+.legend { position: absolute; left: 0; bottom: 0; }
+.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
+@keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.8); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: 0; } }
 .tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(14, 23, 38, .08); display: flex; gap: 8px; align-items: baseline; white-space: nowrap; z-index: 2; }
 .tip em { font-style: normal; color: var(--alert); font-weight: 600; }
+.tip .sw { width: 10px; height: 10px; border-radius: 50%; align-self: center; order: -1; }
 .map-err { padding: 60px; text-align: center; color: var(--ink-3); }
 </style>

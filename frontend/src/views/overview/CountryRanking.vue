@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { Source } from '@/api/types'
 import ChartCard from '@/components/common/ChartCard.vue'
+import { volumeBreaks, volumeColor } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 
 interface Row { id: string; name: string; value: number; surge: boolean }
@@ -10,6 +11,7 @@ const emit = defineEmits<{ select: [id: string]; retry: [] }>()
 
 const top = computed(() => props.rows.slice(0, 10))
 const max = computed(() => Math.max(...top.value.map((r) => r.value), 1))
+const breaks = computed(() => volumeBreaks(props.rows.map((r) => r.value)))
 </script>
 
 <template>
@@ -19,7 +21,7 @@ const max = computed(() => Math.max(...top.value.map((r) => r.value), 1))
       <li v-for="(r, i) in top" :key="r.id" class="country-rank-row" :class="{ on: selected === r.id }" @click="emit('select', r.id)">
         <span class="n num">{{ i + 1 }}</span>
         <span class="nm">{{ r.name }}<em v-if="r.surge" title="声量突增">▲</em></span>
-        <span class="bar"><i :class="{ first: i === 0 }" :style="{ width: (r.value / max) * 100 + '%' }"></i></span>
+        <span class="bar"><i :style="{ width: (r.value / max) * 100 + '%', background: volumeColor(r.value, breaks) }"></i></span>
         <span class="v num">{{ formatVolume(r.value) }}</span>
       </li>
     </ol>
@@ -35,7 +37,6 @@ const max = computed(() => Math.max(...top.value.map((r) => r.value), 1))
 .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nm em { font-style: normal; color: var(--alert); margin-left: 3px; font-size: 10px; }
 .bar { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--primary); border-radius: 3px; }
-.bar i.first { background: var(--alert); }
+.bar i { display: block; height: 100%; border-radius: 3px; }
 .v { text-align: right; }
 </style>

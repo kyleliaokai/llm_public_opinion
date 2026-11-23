@@ -1,7 +1,6 @@
-// 支撑资源（领域知识库 / 预测模型池 / 历史案例与策略库）的模拟数据。南方 ILI 两个模型的指标来自真实回测。
-import { backtest, latestForecast } from './warning'
+// 领域知识库的示例文档（Dify 知识库接入后替换）。处置案例也作为文档收录，供策略推荐检索。
 
-export const KB_CATEGORIES = ['防控指南', '诊疗方案', '病原知识', '政策文件', '研究文献'] as const
+export const KB_CATEGORIES = ['防控指南', '诊疗方案', '处置案例', '病原知识', '政策文件', '研究文献'] as const
 export interface Doc { id: string; title: string; cat: (typeof KB_CATEGORIES)[number]; pathogens: string[]; org: string; updated: string; chunks: number; cited: number; excerpt: string }
 export const DOCS: Doc[] = [
   { id: 'd1', title: '基孔肯雅热防控技术指南', cat: '防控指南', pathogens: ['基孔肯雅热'], org: '国家疾控局', updated: '2025-07-28', chunks: 86, cited: 23,
@@ -20,41 +19,15 @@ export const DOCS: Doc[] = [
     excerpt: '舆情应对坚持及时、准确、公开原则。重大事件应在 5 小时内发布权威信息，24 小时内举行新闻发布会。' },
   { id: 'd8', title: '基于社交媒体的传染病早期预警方法综述', cat: '研究文献', pathogens: ['流感', '新冠'], org: '中华流行病学杂志', updated: '2024-02-18', chunks: 52, cited: 9,
     excerpt: '社交媒体讨论量与流感样病例监测数据存在 1–2 周的领先关系，结合临床数据可提高短期预测准确度。' },
+  { id: 'c1', title: '2014 年广东登革热疫情处置总结', cat: '处置案例', pathogens: ['登革热'], org: '广东省疾控中心', updated: '2015-03-20', chunks: 34, cited: 8,
+    excerpt: '7–11 月报告病例超过 4 万例。全市开展爱国卫生运动清除积水，社区每日监测蚊媒密度，医疗机构对发热病人开展登革热筛查，每日发布疫情与防蚊指引；11 月起病例显著下降。' },
+  { id: 'c2', title: '2025 年佛山基孔肯雅热本地疫情处置', cat: '处置案例', pathogens: ['基孔肯雅热'], org: '佛山市疾控中心', updated: '2025-09-30', chunks: 28, cited: 15,
+    excerpt: '5 区累计报告超过 4000 例。重点区域应急灭蚊、病例防蚊隔离、统一发布病例数与就医指引，并向周边省份推送风险提示；8 月下旬起新增病例回落。' },
+  { id: 'c3', title: '2025–2026 年冬春季流感高峰应对', cat: '处置案例', pathogens: ['流感'], org: '国家疾控局', updated: '2026-03-15', chunks: 31, cited: 10,
+    excerpt: '学校晨午检与停课标准、重点人群疫苗接种动员、发热门诊扩容和抗病毒药物储备同步推进，6 周后回落至常态。' },
+  { id: 'c4', title: '新冠变异株 NB.1.8.1 波次舆情应对', cat: '处置案例', pathogens: ['新冠'], org: '中国疾控中心', updated: '2025-07-10', chunks: 19, cited: 6,
+    excerpt: '及时发布致病力评估，重点人群加强免疫，养老机构开展健康监测；未出现医疗资源紧张，舆情总体平稳。' },
   { id: 'd9', title: '伊蚊媒介监测与控制技术方案', cat: '防控指南', pathogens: ['登革热', '基孔肯雅热', '寨卡'], org: '中国疾控中心', updated: '2025-04-10', chunks: 47, cited: 12,
     excerpt: '布雷图指数大于 20 时应开展应急灭蚊；城市社区以清除小型积水容器为重点。' },
 ]
 
-export interface Model { id: string; name: string; disease: string; region: string; indicator: string; version: string; status: 'online' | 'training' | 'todo'; mae1: number | null; horizon: string; inputs: string[]; real: boolean; next?: string }
-export function models(): Model[] {
-  const bt = backtest('South')
-  const v = latestForecast('South', 'clinical_opinion')[0]?.model_version ?? '—'
-  return [
-    { id: 'm1', name: '南方 ILI · 临床 + 舆情', disease: '流感', region: '南方 15 省', indicator: 'ILI 占比', version: v, status: 'online', mae1: bt.clinical_opinion?.[0]?.mae ?? null, horizon: '1–4 周', inputs: ['ILI 监测', '判真舆情'], real: true },
-    { id: 'm2', name: '南方 ILI · 仅临床', disease: '流感', region: '南方 15 省', indicator: 'ILI 占比', version: v, status: 'online', mae1: bt.clinical?.[0]?.mae ?? null, horizon: '1–4 周', inputs: ['ILI 监测'], real: true },
-    { id: 'm3', name: '北方 ILI · 临床 + 舆情', disease: '流感', region: '北方 16 省', indicator: 'ILI 占比', version: '—', status: 'todo', mae1: null, horizon: '1–4 周', inputs: ['ILI 监测', '判真舆情'], real: false, next: '等待北方哨点数据接入' },
-    { id: 'm4', name: '新冠阳性率预测', disease: '新冠', region: '全国', indicator: '核酸阳性率', version: 'covid-pos-v0.4', status: 'online', mae1: 1.12, horizon: '1–2 周', inputs: ['哨点阳性率', '判真舆情', '搜索指数'], real: false },
-    { id: 'm5', name: '基孔肯雅热声量预测', disease: '基孔肯雅热', region: '广东', indicator: '周声量', version: 'chik-vol-v0.1', status: 'training', mae1: null, horizon: '1–3 周', inputs: ['判真舆情', '气象', '布雷图指数'], real: false, next: '预计 12 月上线' },
-    { id: 'm6', name: 'RSV 住院预测', disease: '呼吸道合胞病毒', region: '全国', indicator: '住院病例数', version: '—', status: 'todo', mae1: null, horizon: '1–4 周', inputs: ['哨点医院', '判真舆情'], real: false, next: '需求评审中' },
-  ]
-}
-
-export interface Case { id: string; title: string; pathogen: string; region: string; period: string; scale: string; measures: string[]; outcome: string; tags: string[] }
-export const CASES: Case[] = [
-  { id: 'k1', title: '广东登革热暴发', pathogen: '登革热', region: '广东', period: '2014 年 7–11 月', scale: '报告病例超过 4 万例',
-    measures: ['全市爱国卫生运动清积水', '社区蚊媒密度每日监测', '医疗机构发热病人登革热筛查', '每日发布疫情与防蚊指引'], outcome: '11 月起病例显著下降，未出现持续本地传播', tags: ['伊蚊传播', '城市社区', '输入引发本地传播'] },
-  { id: 'k2', title: '佛山基孔肯雅热本地疫情', pathogen: '基孔肯雅热', region: '广东佛山', period: '2025 年 7–9 月', scale: '5 区累计报告超过 4000 例',
-    measures: ['重点区域应急灭蚊', '病例防蚊隔离', '统一发布病例数与就医指引', '跨省推送风险提示'], outcome: '8 月下旬起新增病例回落', tags: ['伊蚊传播', '城市社区', '新发输入'] },
-  { id: 'k3', title: '冬春季流感高峰应对', pathogen: '流感', region: '南方', period: '2025 年 12 月–2026 年 1 月', scale: 'ILI 占比峰值 54.5%',
-    measures: ['学校晨午检与停课标准', '重点人群疫苗接种动员', '发热门诊扩容', '抗病毒药物储备'], outcome: '6 周后回落至阈值以下', tags: ['季节性', '学校聚集', '呼吸道'] },
-  { id: 'k4', title: '新冠 NB.1.8.1 波次', pathogen: '新冠', region: '全国', period: '2025 年 5–6 月', scale: '多数省份 5 月下旬达峰',
-    measures: ['权威发布致病力评估', '重点人群加强免疫', '养老机构健康监测'], outcome: '未出现医疗资源紧张，舆情平稳', tags: ['变异株', '呼吸道', '舆情引导'] },
-]
-
-export interface Strategy { name: string; when: string; pathogens: string[]; evidence: string }
-export const STRATEGIES: Strategy[] = [
-  { name: '媒介控制应急行动', when: '伊蚊传播病原出现本地病例，布雷图指数 > 20', pathogens: ['登革热', '基孔肯雅热'], evidence: '案例 k1、k2' },
-  { name: '统一权威发布', when: '声量突增且判假率 > 10%，或出现“无疫苗无特效药”类焦虑', pathogens: ['全部'], evidence: '工作规范 d7、案例 k4' },
-  { name: '学校晨午检强化', when: 'ILI 预测连续 2 周超过阈值，或学校聚集性发热', pathogens: ['流感', '新冠'], evidence: '案例 k3' },
-  { name: '跨区风险提示', when: '相邻省份或口岸来源国出现显著突增', pathogens: ['全部'], evidence: '案例 k2' },
-  { name: '重点人群疫苗接种动员', when: '季节性高峰前 4–6 周', pathogens: ['流感', '新冠'], evidence: '诊疗方案 d3' },
-]

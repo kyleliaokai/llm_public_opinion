@@ -14,14 +14,9 @@ const items = [
   { to: '/warning', label: '预警预测' },
   { to: '/agent', label: '智能体工作台' },
   { to: '/reports', label: '报告中心' },
-]
-const resources = [
   { to: '/resources/knowledge', label: '领域知识库' },
-  { to: '/resources/models', label: '预测模型池' },
-  { to: '/resources/cases', label: '历史案例与策略库' },
 ]
 const query = computed(() => route.query)
-const onResources = computed(() => route.path.startsWith('/resources'))
 const isOverview = computed(() => route.path === '/overview')
 </script>
 
@@ -34,16 +29,6 @@ const isOverview = computed(() => route.path === '/overview')
     <nav class="nav">
       <router-link v-for="it in items" :key="it.to" :to="{ path: it.to, query }" class="nav-item"
         :class="{ on: route.path === it.to || route.meta.nav === it.to }">{{ it.label }}</router-link>
-      <el-dropdown trigger="hover" placement="bottom-start">
-        <span class="nav-item" :class="{ on: onResources }">支撑资源 ▾</span>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-for="r in resources" :key="r.to">
-              <router-link :to="{ path: r.to, query }">{{ r.label }}</router-link>
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
     </nav>
     <div class="right">
       <span class="as-of num">数据截至 {{ asOf ?? '—' }}</span>

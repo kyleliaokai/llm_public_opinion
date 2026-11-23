@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { useFiltersStore, type Preset } from '@/stores/filters'
 import { useMetaStore } from '@/stores/meta'
 import { formatVolume } from '@/utils/format'
 
 const filters = useFiltersStore()
 const meta = useMetaStore()
+const route = useRoute()
+const showTime = computed(() => route.meta.filtersTime !== false)
 
 const CATEGORY_LABEL: Record<string, string> = { respiratory: '呼吸道', vector_borne: '虫媒', enteric: '肠道', other: '其他' }
 
@@ -73,6 +76,8 @@ const disabledDate = (d: Date) => !!meta.asOf && d.toISOString().slice(0, 10) > 
     </template>
 
     <span class="sp"></span>
+    <span v-if="!showTime" class="fl">时间：全部历史完整周</span>
+    <template v-if="showTime">
     <span class="fl">时间</span>
     <div class="presets">
       <button v-for="p in presets" :key="p.key" class="chip" :class="{ on: filters.preset === p.key }"
@@ -81,6 +86,7 @@ const disabledDate = (d: Date) => !!meta.asOf && d.toISOString().slice(0, 10) > 
     <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至"
       start-placeholder="开始" end-placeholder="结束" :clearable="false" :disabled-date="disabledDate"
       class="sel-range" :class="{ custom: filters.preset === 'custom' }" />
+    </template>
   </div>
 </template>
 

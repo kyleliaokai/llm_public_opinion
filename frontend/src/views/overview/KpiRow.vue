@@ -1,14 +1,35 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { getKpis } from '@/api/endpoints'
 import type { Kpi } from '@/api/types'
 import Sparkline from '@/components/charts/Sparkline.vue'
 import SourceBadge from '@/components/common/SourceBadge.vue'
 import { useAsync } from '@/composables/useAsync'
+import { useVolumeStatus } from '@/composables/useVolumeStatus'
 import { useFiltersStore } from '@/stores/filters'
 import { formatPct, formatVolume } from '@/utils/format'
 
 const filters = useFiltersStore()
-const { data, loading, error, reload } = useAsync(() => getKpis(filters.params()), () => filters.params())
+const { data: raw, loading, error, reload } = useAsync(() => getKpis(filters.params()), () => filters.params())
+const vol = useVolumeStatus()
+
+// 预警指标按声量口径计算：当前处于“预警”等级的病原数，与预警预测页同源
+const data = computed<Kpi[] | null>(() => {
+  if (!raw.value) return null
+  const sel = vol.selected.value
+  const alerting = sel.filter((r) => r.status.level === '预警')
+  const n = vol.weeks.value.length
+  const spark = Array.from({ length: Math.min(30, n) }, (_, k) => {
+    const i = n - Math.min(30, n) + k
+    return sel.filter((r) => r.status.history[i] === '预警').length
+  })
+  const prev = sel.filter((r) => r.status.history[n - 2] === '预警').length
+  return raw.value.map((k) => k.key !== 'alarms' ? k : {
+    ...k, label: '预警病原', unit: '种', value: alerting.length, source: 'mock' as const, spark,
+    change: n >= 2 ? alerting.length - prev : null, change_kind: 'abs' as const,
+    note: alerting.length ? alerting.slice(0, 3).map((r) => r.name).join('、') : null,
+  })
+})
 
 const SPARK: Record<Kpi['key'], string> = { volume: '#0E1726', countries: '#2B3A8C', pathogens: '#2B3A8C', alarms: '#E5484D' }
 
@@ -30,7 +51,8 @@ const value = (k: Kpi) => (k.key === 'volume' ? formatVolume(k.value) : String(k
         <div class="kl"><span>{{ k.label }}</span><SourceBadge :source="k.source" /></div>
         <div class="kv num">{{ value(k) }}<small>{{ k.key === 'volume' && k.value >= 1e4 ? '' : k.unit }}</small></div>
         <div class="kd num">
-          <template v-if="k.key === 'alarms' && k.note"><span class="alarm">● {{ k.note }}</span></template>
+          <template v-if="k.key === 'alarms' && k.note"><router-link class="alarm" :to="{ path: '/warning', query: $route.query }">● {{ k.note }}</router-link></template>
+          <template v-else-if="k.key === 'alarms'">当前无病原处于预警</template>
           <template v-else>较上期 {{ change(k) }}</template>
         </div>
         <Sparkline class="sp" :values="k.spark" :color="SPARK[k.key]" />

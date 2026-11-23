@@ -57,7 +57,7 @@ export function judgeSamples(): Sample[] {
       checks: [
         { name: '病原关键词', ok: related, detail: related ? `命中“${s.pathogen_names[0]}”相关表述` : '仅关键词偶然匹配' },
         { name: '时空信息', ok: label === 'true' ? true : label === 'false' ? false : null, detail: label === 'true' ? `${s.place}，${s.pub_time.slice(0, 10)}` : '缺少明确地点或时间' },
-        { name: '监测数据核验', ok: label === 'true' ? r() < 0.8 : null, detail: label === 'true' ? '同期 ILI / 病例通报趋势一致' : '无可对照的监测数据' },
+        { name: '声量与通报核验', ok: label === 'true' ? r() < 0.8 : null, detail: label === 'true' ? '同期该病原声量与官方通报趋势一致' : '无可对照的声量或通报' },
       ],
     }
   })

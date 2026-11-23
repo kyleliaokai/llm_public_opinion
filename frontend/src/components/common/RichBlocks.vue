@@ -22,7 +22,7 @@ function option(c: Extract<Block, { type: 'chart' }>['chart']): EChartsOption {
     legend: c.series.length > 1 ? { top: 0, left: 0 } : undefined,
     tooltip: { trigger: 'axis', valueFormatter: (v: any) => `${v}${c.unit ?? ''}` },
     xAxis: { type: 'category', data: c.x, boundaryGap: c.type === 'bar' },
-    yAxis: { type: 'value' },
+    yAxis: { type: 'value', max: c.threshold != null ? (v: { max: number }) => Math.ceil(Math.max(v.max, c.threshold! * 1.08)) : undefined },
     series: c.series.map((s, i) => ({
       name: s.name, type: c.type, data: s.data, symbol: 'none', smooth: 0.2, barMaxWidth: 18,
       lineStyle: { width: 2, color: i === 0 ? '#2B3A8C' : SERIES_COLORS[i] }, itemStyle: { color: i === 0 ? '#2B3A8C' : SERIES_COLORS[i], borderRadius: c.type === 'bar' ? [3, 3, 0, 0] : 0 },

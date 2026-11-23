@@ -8,6 +8,7 @@ import WorldDotMap from '@/components/maps/WorldDotMap.vue'
 import { useAsync } from '@/composables/useAsync'
 import { useFiltersStore } from '@/stores/filters'
 import { useMetaStore } from '@/stores/meta'
+import { volumeBreaks, volumeColor } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 import KpiRow from './KpiRow.vue'
 import OpinionFeed from './OpinionFeed.vue'
@@ -27,6 +28,7 @@ let rot = 0
 const mapParams = () => ({ ...filters.params(), country: undefined, province: undefined })
 const world = useAsync(() => getWorld(mapParams()), () => mapParams())
 const top = computed(() => (world.data.value?.items ?? []).slice(0, 8))
+const breaks = computed(() => volumeBreaks((world.data.value?.items ?? []).map((i) => i.value)))
 const loop = computed(() => [[], ...meta.pathogens.filter((p) => p.color).slice(0, 5).map((p) => [p.code])])
 const current = computed(() => (filters.pathogens.length ? filters.pathogens.map((c) => meta.pathogenByCode(c)?.name_zh).join('、') : '全部病原'))
 
@@ -68,7 +70,7 @@ const date = computed(() => now.value.toLocaleDateString('zh-CN', { year: 'numer
         <ChartCard title="国家声量排行" subtitle="TOP8" :source="world.meta.value?.source" class="rank-card">
           <ol class="rank">
             <li v-for="(r, i) in top" :key="r.iso3"><span class="n num">{{ i + 1 }}</span><b>{{ r.name }}<em v-if="r.surge">▲</em></b>
-              <span class="bar"><i :class="{ first: i === 0 }" :style="{ width: (r.value / (top[0]?.value || 1)) * 100 + '%' }"></i></span><span class="v num">{{ formatVolume(r.value) }}</span></li>
+              <span class="bar"><i :style="{ width: (r.value / (top[0]?.value || 1)) * 100 + '%', background: volumeColor(r.value, breaks) }"></i></span><span class="v num">{{ formatVolume(r.value) }}</span></li>
           </ol>
         </ChartCard>
         <ChartCard title="全球舆情态势" :subtitle="current" :source="world.meta.value?.source" class="map-card">
@@ -108,8 +110,7 @@ const date = computed(() => now.value.toLocaleDateString('zh-CN', { year: 'numer
 .rank b { font-weight: 500; }
 .rank em { font-style: normal; color: var(--alert); font-size: 11px; margin-left: 4px; }
 .rank .bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
-.rank .bar i { display: block; height: 100%; background: var(--primary); }
-.rank .bar i.first { background: var(--alert); }
+.rank .bar i { display: block; height: 100%; }
 .rank .v { text-align: right; }
 .bot { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
 .bot :deep(.echart) { height: 210px !important; }

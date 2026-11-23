@@ -3,6 +3,8 @@ export const SERIES_COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87b
 export const OTHER_COLOR = '#9AA1AD'
 export const SEQ_RAMP = ['#9EA8D2', '#8490C4', '#6B78B6', '#5262A6', '#2B3A8C', '#18225E']
 export const NO_DATA = '#E6E8EC'
+// 全球态势地图的声量分级色：由冷到暖 6 档，低档到高档依次加深（用户要求以不同颜色区分声量）
+export const VOLUME_CLASS_COLORS = ['#5AA9E6', '#2BB3A3', '#8BC34A', '#F2B701', '#F57C1F', '#D62F3B']
 export const STATUS = { normal: '#8A93A3', watch: '#fab219', alert: '#E5484D' } as const
 export const INK = '#0E1726'
 export const INK_2 = '#5B6475'

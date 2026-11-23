@@ -26,7 +26,8 @@ const nodes: { name: string; where: string; status: Status; value: string; note:
     value: formatVolume(snap.totals.domestic.rows + snap.totals.overseas.rows), note: '国内每天 100 条，国外每天 10 条' },
   { name: '天级声量统计', where: 'public_opinion_daily_count', status: snap.daily_count_rows ? 'ok' : 'todo',
     value: String(snap.daily_count_rows), note: '空表，全球态势暂用模拟声量' },
-  { name: '预警预测模型', where: 'public_opinion_flu_warning', status: 'ok', value: String(snap.warning_rows), note: '南方 ILI，1–4 周预测' },
+  { name: '声量预警预测', where: 'public_opinion_flu_warning', status: snap.daily_count_rows ? 'ok' : 'todo', value: '1–4 周',
+    note: '以天级声量为输入，当前基于模拟声量运行' },
 ]
 
 const tables = [

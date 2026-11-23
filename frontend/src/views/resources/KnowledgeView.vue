@@ -16,7 +16,7 @@ const total = DOCS.reduce((s, d) => s + d.chunks, 0)
     <header class="page-h">
       <div>
         <h1>领域知识库</h1>
-        <p>智能体研判时检索的指南、方案与文献。共 {{ DOCS.length }} 份文档，{{ total }} 个知识片段</p>
+        <p>智能体研判和策略推荐时检索的指南、方案、处置案例与文献。共 {{ DOCS.length }} 份文档，{{ total }} 个知识片段</p>
       </div>
       <div class="h-right">
         <span class="kb-src"><i></i>Dify 知识库未配置，当前为示例文档</span>
