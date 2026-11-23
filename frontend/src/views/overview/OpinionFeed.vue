@@ -30,7 +30,7 @@ const tag = (code: string) => meta.pathogenByCode(code)?.name_zh ?? code
 </script>
 
 <template>
-  <ChartCard title="实时舆情" subtitle="判真样本" :source="m?.source" :loading="loading" :error="error"
+  <ChartCard title="实时舆情" subtitle="判真样本" :source="m?.source" :note="m?.note" :loading="loading" :error="error"
     :empty="!data?.items.length" @retry="reload">
     <ul class="feed">
       <li v-for="o in data?.items" :key="o.id" class="opinion-item">

@@ -4,11 +4,14 @@ Rows are streamed into staging tables first; only when everything has been
 fetched successfully are the live tables replaced inside one short
 transaction. A failure at any point leaves the previous cache untouched.
 """
+import fcntl
 import json
 import logging
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
-from typing import Literal
+from datetime import date, datetime, timedelta
+from typing import Iterator, Literal
 
 from sqlalchemy import Engine, func, select, text
 from sqlalchemy.dialects.sqlite import insert
@@ -22,18 +25,48 @@ log = logging.getLogger(__name__)
 
 BATCH = 2000
 CONTENT_MAX = 2000
+EARLIEST_YEAR = 2000  # anything older is a parse/entry error, not a post
+URL_SCHEMES = ("http://", "https://")
 STAGING = {"opinion": "opinion_new", "opinion_pathogen": "opinion_pathogen_new", "flu_warning": "flu_warning_new"}
 
 
 @dataclass
 class SyncResult:
-    status: Literal["success", "failed"]
+    status: Literal["success", "failed", "skipped"]
     rows_domestic: int = 0
     rows_overseas: int = 0
     rows_warning: int = 0
     unmatched: int = 0
     skipped: int = 0
     error: str | None = None
+
+
+@contextmanager
+def sync_lock(engine: Engine) -> Iterator[bool]:
+    """Process-wide, non-blocking lock next to the SQLite file.
+
+    Yields True when acquired. A second sync (CLI, another uvicorn worker,
+    or an overlapping scheduler run) gets False and must not touch the cache.
+    """
+    path = f"{engine.url.database}.sync.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _safe_url(u) -> str | None:
+    u = _clean(u)
+    return u if u and u.lower().startswith(URL_SCHEMES) else None
 
 
 def _now() -> str:
@@ -107,7 +140,19 @@ class _Pending:
 
 
 def run_sync(engine: Engine, source: OpinionSource) -> SyncResult:
+    with sync_lock(engine) as acquired:
+        if not acquired:
+            log.warning("another sync is running; skipped")
+            with engine.begin() as c:
+                c.execute(sync_log.insert().values(started_at=_now(), finished_at=_now(), status="skipped",
+                                                   error="another sync is running"))
+            return SyncResult(status="skipped", error="another sync is running")
+        return _run_sync(engine, source)
+
+
+def _run_sync(engine: Engine, source: OpinionSource) -> SyncResult:
     started = _now()
+    latest_ok = date.today() + timedelta(days=1)
     result = SyncResult(status="success")
     pending = _Pending()
     try:
@@ -122,7 +167,7 @@ def run_sync(engine: Engine, source: OpinionSource) -> SyncResult:
             n = 0
             for r in source.fetch_opinions(scope):
                 ts = _parse_time(r.get("pub_time"))
-                if ts is None:
+                if ts is None or ts.year < EARLIEST_YEAR or ts.date() > latest_ok:
                     result.skipped += 1
                     continue
                 doc_key = f"{scope}:{r.get('doc_id') or r.get('_id') or r.get('id')}"
@@ -151,7 +196,7 @@ def run_sync(engine: Engine, source: OpinionSource) -> SyncResult:
                     "source": _clean(r.get("source")), "pub_type": _clean(r.get("pub_type")),
                     "pub_time": ts.isoformat(sep=" "), "pub_date": pub_date,
                     "country_iso3": iso, "province_code": pcode, "city": _clean(r.get("city")),
-                    "url": _clean(r.get("doc_url")), "like_cnt": r.get("like_cnt"),
+                    "url": _safe_url(r.get("doc_url")), "like_cnt": r.get("like_cnt"),
                     "forward_cnt": r.get("forward_cnt"), "reply_cnt": r.get("reply_cnt"),
                     "view_cnt": r.get("view_cnt"),
                 })

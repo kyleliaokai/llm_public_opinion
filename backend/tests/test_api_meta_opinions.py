@@ -65,3 +65,8 @@ def test_range_entirely_after_as_of_is_empty_not_error(client):
     r = client.get("/api/opinions", params={"start": "2026-10-01", "end": "2026-12-31"})
     assert r.status_code == 200
     assert r.json()["data"]["total"] == 0 and "晚于数据截至日" in r.json()["meta"]["note"]
+
+
+def test_api_never_returns_script_urls(client):
+    items = client.get("/api/opinions", params={"start": "2025-01-01", "size": 100}).json()["data"]["items"]
+    assert all(i["url"] is None or i["url"].startswith(("http://", "https://")) for i in items)

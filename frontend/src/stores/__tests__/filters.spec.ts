@@ -48,4 +48,21 @@ describe('filters store', () => {
     f.applyQuery({ pathogens: 'covid19', country: 'USA', province: '440000' }, '2026-09-11')
     expect(f.params()).toEqual({ pathogens: 'covid19', country: 'USA', province: undefined, start: '2026-08-13', end: '2026-09-11' })
   })
+
+  it('drops codes the dictionary no longer knows and reports them', () => {
+    const f = useFiltersStore()
+    f.applyQuery({ pathogens: 'influenza,gone', country: 'CHN', province: '999999' }, '2026-09-11')
+    const removed = f.sanitize({ pathogens: new Set(['influenza']), countries: new Set(['CHN']), provinces: new Set(['440000']) })
+    expect(removed).toEqual(['gone', '999999'])
+    expect(f.pathogens).toEqual(['influenza'])
+    expect(f.province).toBeNull()
+    expect(f.toQuery()).toEqual({ pathogens: 'influenza', country: 'CHN' })
+  })
+
+  it('unknown country falls back to global', () => {
+    const f = useFiltersStore()
+    f.applyQuery({ country: 'XXX' }, '2026-09-11')
+    expect(f.sanitize({ pathogens: new Set(), countries: new Set(['CHN']), provinces: new Set() })).toEqual(['XXX'])
+    expect(f.country).toBeNull()
+  })
 })

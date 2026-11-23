@@ -7,7 +7,7 @@ from app.analytics.surge import BASELINE, WINDOW, surge_stat
 from app.core.envelope import envelope
 from app.core.filters import FilterContext, Filters, parse_filters
 from app.dicts.repo import list_countries, list_pathogens, list_provinces
-from app.providers.volume import VolumeProvider
+from app.providers.volume import COVERAGE_START, VolumeProvider
 from app.providers.warning import alarm_history, alarm_label, current_alarms
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
@@ -98,6 +98,8 @@ def _region_surges(v: VolumeProvider, f: Filters, regions: list[tuple[str, str |
     """regions: (country, province) pairs. Returns one row per (region, pathogen) with a surge stat."""
     out = []
     w = _surge_window(f)
+    if w.start < COVERAGE_START:
+        return out  # days before coverage are unknown, not zero; a baseline built on them would flag everything
     for iso, pcode in regions:
         _, series = v.daily(replace(w, country=iso, province=pcode))
         for code, values in series.items():

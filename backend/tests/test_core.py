@@ -14,7 +14,9 @@ def test_readonly_allows_select_show_describe():
 def test_readonly_rejects_writes_and_stacked():
     for sql in ["UPDATE t SET a=1", "insert into t values(1)", "DELETE FROM t", "DROP TABLE t",
                 "SELECT 1; DROP TABLE t", "REPLACE INTO t VALUES (1)", "SELECT * FROM t INTO OUTFILE '/tmp/x'",
-                "-- c\nUPDATE t SET a=1", ""]:
+                "-- c\nUPDATE t SET a=1", "",
+                "SELECT 1 /*! INTO OUTFILE '/tmp/x' */", "SELECT '#'; DROP TABLE t",
+                "SELECT * FROM t FOR UPDATE", "SELECT * FROM t LOCK IN SHARE MODE", "SELECT * FROM t FOR SHARE"]:
         with pytest.raises(ReadOnlyViolation):
             assert_readonly(sql)
 

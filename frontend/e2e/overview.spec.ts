@@ -36,3 +36,16 @@ test('stale shared link with unknown pathogen still renders', async ({ page }) =
   await expect(page.locator('.kpi-card')).toHaveCount(4)
   await expect(page.locator('.state.err')).toHaveCount(0)
 })
+
+test('link whose only pathogen is unknown recovers instead of erroring', async ({ page }) => {
+  await page.goto('/overview?pathogens=retired_pathogen')
+  await expect(page.getByText('链接中的部分筛选项已不存在')).toBeVisible()
+  await expect(page.locator('.kpi-card')).toHaveCount(4)
+  await expect(page.locator('.state.err')).toHaveCount(0)
+  await expect(page).not.toHaveURL(/retired_pathogen/)
+})
+
+test('end date past as_of shows the clamp note on cards', async ({ page }) => {
+  await page.goto('/overview?start=2026-09-01&end=2026-12-31')
+  await expect(page.locator('.card-note').first()).toContainText('数据截至日')
+})

@@ -36,7 +36,7 @@ const option = computed<EChartsOption>(() => ({
 </script>
 
 <template>
-  <ChartCard title="病原构成" subtitle="声量占比" :source="m?.source" :loading="loading" :error="error"
+  <ChartCard title="病原构成" subtitle="声量占比" :source="m?.source" :note="m?.note" :loading="loading" :error="error"
     :empty="!slices.length" @retry="reload">
     <div v-if="single" class="hero">
       <i class="sw" :style="{ background: slices[0].color }"></i>

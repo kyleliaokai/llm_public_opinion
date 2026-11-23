@@ -92,6 +92,8 @@ class MockVolumeProvider:
             cube = _CACHE.get(key)
             if cube is None:
                 cube = self._build(pathogens, countries, provinces, end)
+                for stale in [k for k in _CACHE if k[0] == key[0]]:
+                    del _CACHE[stale]  # one live cube per database; old ones would leak ~10MB each
                 _CACHE[key] = cube
         return cube
 

@@ -11,6 +11,7 @@ const router = useRouter()
 const filters = useFiltersStore()
 const meta = useMetaStore()
 const initError = ref<string | null>(null)
+const notice = ref<string | null>(null)
 const showFilters = computed(() => route.meta.filters === true)
 
 const same = (a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify(a) === JSON.stringify(b)
@@ -21,7 +22,13 @@ onMounted(async () => {
     await router.isReady()
     const asOf = await meta.loadAsOf()
     filters.applyQuery(route.query, asOf)
-    void meta.loadOptions({ start: filters.start, end: filters.end })
+    filters.ready = false
+    await meta.loadOptions({ start: filters.start, end: filters.end })
+    if (!meta.error) {
+      const removed = filters.sanitize(meta.known())
+      if (removed.length) notice.value = `链接中的部分筛选项已不存在，已忽略：${removed.join('、')}`
+    }
+    filters.ready = true
   } catch (e) {
     initError.value = e instanceof Error ? e.message : String(e)
   }
@@ -34,7 +41,10 @@ watch(() => filters.toQuery(), (q) => {
 
 // URL -> state (back/forward, pasted links within the SPA)
 watch(() => route.query, () => {
-  if (filters.ready && meta.asOf && !same(filters.toQuery(), routeQuery())) filters.applyQuery(route.query, meta.asOf)
+  if (filters.ready && meta.asOf && !same(filters.toQuery(), routeQuery())) {
+    filters.applyQuery(route.query, meta.asOf)
+    filters.sanitize(meta.known())
+  }
 })
 
 // option volumes follow the time range
@@ -49,6 +59,8 @@ watch(() => [filters.start, filters.end], ([start, end]) => {
     <div v-if="meta.info?.last_sync_status === 'failed'" class="banner">
       数据同步失败，当前显示 {{ meta.info.last_sync_at ?? '上一次成功同步' }} 时的数据
     </div>
+    <div v-if="notice" class="banner notice">{{ notice }}<button aria-label="关闭" @click="notice = null">×</button></div>
+    <div v-if="meta.error" class="banner">筛选项加载失败：{{ meta.error }}</div>
     <FilterBar v-if="showFilters && filters.ready" />
     <main class="content">
       <div v-if="initError" class="init-error">无法连接后端服务：{{ initError }}</div>
@@ -61,5 +73,7 @@ watch(() => [filters.start, filters.end], ([start, end]) => {
 .shell { min-height: 100%; display: flex; flex-direction: column; }
 .content { flex: 1; }
 .banner { padding: 8px 20px; background: var(--mock-bg); color: var(--mock-fg); font-size: 12px; border-bottom: 1px solid var(--line); }
+.notice { display: flex; align-items: center; justify-content: space-between; }
+.notice button { border: none; background: none; color: inherit; font-size: 16px; cursor: pointer; line-height: 1; }
 .init-error { padding: 80px 20px; text-align: center; color: var(--alert); }
 </style>

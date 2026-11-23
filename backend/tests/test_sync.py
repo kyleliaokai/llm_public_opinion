@@ -69,3 +69,30 @@ def test_mysql_source_only_issues_readonly_sql():
     src.fetch_flu_warning()
     src.count_daily_count()
     assert len(executed) >= 4
+
+
+def test_future_dated_row_cannot_hijack_as_of(engine):
+    from tests.fixtures import _row
+    rows = DOMESTIC + [_row(9, "新冠", "中国大陆", "广东省", "2099-01-01 00:00:00"),
+                       _row(10, "新冠", "中国大陆", "广东省", "1970-01-01 00:00:00")]
+    r = run_sync(engine, FakeSource(rows, OVERSEAS, WARNING))
+    assert r.skipped == 3  # 坏时间 + 未来 + 远古
+    assert meta_get(engine, "as_of") == "2026-09-11"
+
+
+def test_non_http_urls_are_dropped(engine):
+    run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING))
+    assert one(engine, "opinion", doc_key=f"domestic:{DOMESTIC[1]['doc_id']}").url is None
+    assert one(engine, "opinion", doc_key=f"domestic:{DOMESTIC[0]['doc_id']}").url.startswith("https://")
+
+
+def test_concurrent_sync_is_skipped_and_cache_intact(engine):
+    from app.sync.runner import sync_lock
+    run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING))
+    before = count(engine, "opinion")
+    with sync_lock(engine) as got:
+        assert got
+        r = run_sync(engine, FakeSource(DOMESTIC[:1], [], WARNING))
+    assert r.status == "skipped"
+    assert count(engine, "opinion") == before
+    assert meta_get(engine, "last_sync_status") == "success"

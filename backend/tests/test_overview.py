@@ -88,3 +88,31 @@ def test_china_surges_are_rare_on_mock_noise(client):
 def test_world_surges_are_rare_on_mock_noise(client):
     items = client.get("/api/overview/world").json()["data"]["items"]
     assert sum(i["surge"] for i in items) <= max(3, len(items) // 10)
+
+
+def test_surges_skip_windows_reaching_before_coverage(client):
+    params = {"start": "2025-01-01", "end": "2025-01-10"}
+    assert client.get("/api/overview/surges", params=params).json()["data"] == []
+    world = client.get("/api/overview/world", params=params).json()["data"]["items"]
+    assert not any(i["surge"] for i in world)
+
+
+def test_real_outbreak_is_flagged_as_surge(tmp_path):
+    """The simulated volume must tell the real story: Guangdong chikungunya, July 2025."""
+    from fastapi.testclient import TestClient
+    from app.core.config import Settings
+    from app.dicts.seed import SEEDS_DIR, seed_dicts
+    from app.main import create_app
+    from app.store.db import init_schema, make_engine
+    from app.sync.runner import run_sync
+    from tests.fixtures import DOMESTIC, OUTBREAK, OVERSEAS, WARNING, FakeSource
+    path = str(tmp_path / "o.db")
+    e = make_engine(path)
+    init_schema(e)
+    seed_dicts(e, SEEDS_DIR)
+    run_sync(e, FakeSource(DOMESTIC + OUTBREAK, OVERSEAS, WARNING))
+    with TestClient(create_app(Settings(sync_enabled=False, local_db_path=path))) as c:
+        before = c.get("/api/overview/surges", params={"pathogens": "chikungunya", "country": "CHN", "end": "2025-07-12"}).json()["data"]
+        after = c.get("/api/overview/surges", params={"pathogens": "chikungunya", "country": "CHN", "end": "2025-07-21"}).json()["data"]
+    assert not any(s["province"] == "440000" for s in before)
+    assert any(s["province"] == "440000" for s in after)

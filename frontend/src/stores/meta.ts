@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { getAsOf, getCountries, getPathogens, getProvinces } from '@/api/endpoints'
 import type { AsOfInfo, CountryOpt, PathogenOpt, ProvinceOpt, Range } from '@/api/types'
 
+let optionsSeq = 0
+
 export const useMetaStore = defineStore('meta', {
   state: () => ({
     info: null as AsOfInfo | null,
@@ -19,14 +21,24 @@ export const useMetaStore = defineStore('meta', {
       return this.info.as_of
     },
     async loadOptions(range: Range) {
+      const id = ++optionsSeq
       try {
         const [p, c, pr] = await Promise.all([getPathogens(range), getCountries(range), getProvinces(range)])
+        if (id !== optionsSeq) return
         this.pathogens = p.data
         this.countries = c.data
         this.provinces = pr.data
         this.error = null
       } catch (e) {
+        if (id !== optionsSeq) return
         this.error = e instanceof Error ? e.message : String(e)
+      }
+    },
+    known() {
+      return {
+        pathogens: new Set(this.pathogens.map((p) => p.code)),
+        countries: new Set(this.countries.map((c) => c.iso3)),
+        provinces: new Set(this.provinces.map((p) => p.code)),
       }
     },
     pathogenByCode(code: string) { return this.pathogens.find((p) => p.code === code) },

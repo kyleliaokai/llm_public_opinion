@@ -11,10 +11,15 @@ def _row(i, keyword, country, province, pub_time, scope="d", headline=None):
     }
 
 
+# A Foshan-style outbreak: Guangdong chikungunya posts appear from 2025-07-18 onwards.
+OUTBREAK = [_row(1000 + i, "基孔肯雅", "中国大陆", "广东省", f"2025-07-{d:02d} 10:{i % 60:02d}:00", scope="g")
+            for i, d in enumerate([18] * 40 + [19] * 60 + [20] * 80)]
+
 DOMESTIC = [
     _row(1, "基孔肯雅", "中国大陆", "广东省", "2025-07-26 09:54:02",
          headline="【#防范基孔肯雅热灭蚊防蚊是关键#】佛山市5个区已累计报告基孔肯雅热确诊病例超过4000例"),
-    _row(2, "甲流", "中国大陆", "山东省", "2026-02-12 09:51:25", headline="防范甲流健康同行"),
+    {**_row(2, "甲流", "中国大陆", "山东省", "2026-02-12 09:51:25", headline="防范甲流健康同行"),
+     "doc_url": "javascript:alert(1)"},
     _row(3, None, "中国大陆", "北京市", "2026-03-01 10:00:00"),
     _row(4, "新冠", "中国大陆", "四川省", "坏时间"),
 ]

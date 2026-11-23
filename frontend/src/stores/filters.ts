@@ -52,6 +52,21 @@ export const useFiltersStore = defineStore('filters', {
       else this.setPreset('30d', asOf)
       this.ready = true
     },
+    /** Remove codes the dictionaries no longer know (old shared links). Returns what was removed. */
+    sanitize(known: { pathogens: Set<string>; countries: Set<string>; provinces: Set<string> }): string[] {
+      const removed: string[] = []
+      const keep = this.pathogens.filter((c) => known.pathogens.has(c) || (removed.push(c), false))
+      if (keep.length !== this.pathogens.length) this.pathogens = keep
+      if (this.country && !known.countries.has(this.country)) {
+        removed.push(this.country)
+        this.setCountry(null)
+      }
+      if (this.province && !known.provinces.has(this.province)) {
+        removed.push(this.province)
+        this.province = null
+      }
+      return removed
+    },
     toQuery(): Record<string, string> {
       const q: Record<string, string> = {}
       if (this.pathogens.length) q.pathogens = this.pathogens.join(',')

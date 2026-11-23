@@ -47,7 +47,7 @@ const option = computed<EChartsOption>(() => {
 </script>
 
 <template>
-  <ChartCard title="声量趋势" :subtitle="data?.granularity === 'week' ? '按周 · 按病原堆叠' : '按日 · 按病原堆叠'" :source="m?.source"
+  <ChartCard title="声量趋势" :subtitle="data?.granularity === 'week' ? '按周 · 按病原堆叠' : '按日 · 按病原堆叠'" :source="m?.source" :note="m?.note"
     :loading="loading" :error="error" :empty="!!data && empty" @retry="reload">
     <EChart :option="option" height="260px" />
   </ChartCard>

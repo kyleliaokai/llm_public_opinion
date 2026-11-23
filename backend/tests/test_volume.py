@@ -66,3 +66,14 @@ def test_province_filter_limits_totals(engine):
     gd = v.total(replace(F30, country="CHN", province="440000"))
     world = v.total(F30)
     assert 0 < gd < chn < world
+
+
+def test_cube_cache_keeps_one_entry_per_engine(engine):
+    from app.providers import volume as vol
+    from app.store.db import meta_set
+    v = MockVolumeProvider(engine)
+    v.total(F30)
+    meta_set(engine, "last_sync_at", "2099-01-01T00:00:00")
+    v.total(F30)
+    url = str(engine.url)
+    assert sum(1 for k in vol._CACHE if k[0] == url) == 1
