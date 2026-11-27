@@ -22,3 +22,14 @@ scripts/.cache/
 frontend/test-results/
 frontend/playwright-report/
 backend/local.db.sync.lock
+backend/locks/
+backend/logs/
+
+# local IDE settings and package caches
+.idea/
+.pnpm-store/
+
+# temporary test artifacts
+.pytest_cache/
+.pytest-*/
+pytest-cache-files-*/
