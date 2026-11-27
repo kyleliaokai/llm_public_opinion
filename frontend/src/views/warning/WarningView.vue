@@ -1,194 +1,205 @@
 <script setup lang="ts">
 import type { EChartsOption } from 'echarts'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { getWarnings } from '@/api/endpoints'
+import type { WarningRecord } from '@/api/types'
 import EChart from '@/components/charts/EChart.vue'
 import Sparkline from '@/components/charts/Sparkline.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
-import { useVolumeStatus } from '@/composables/useVolumeStatus'
-import { useFiltersStore } from '@/stores/filters'
-import { useMetaStore } from '@/stores/meta'
-import { INK, INK_2, OTHER_COLOR, STATUS } from '@/theme/chart'
-import { formatPct, formatVolume } from '@/utils/format'
-import { addDaysIso, backtest, isoWeek, MODEL_VERSION, statusOf, type LevelName } from '@/utils/volumeForecast'
+import { useAsync } from '@/composables/useAsync'
+import { INK, INK_2, STATUS } from '@/theme/chart'
+import { inWarningWindow, warningAccuracy, warningWindow, type WarningRange } from '@/utils/warningAccuracy'
+import { warningTrend } from '@/utils/warningTrend'
 
-const filters = useFiltersStore()
-const meta = useMetaStore()
-const { req, weeks, total, ranked, selected } = useVolumeStatus()
+const selected = ref('')
+const showAll = ref(false)
+const range = ref<WarningRange>('52')
+const horizon = ref(1)
+const params = () => ({ range: range.value })
+const req = useAsync(() => getWarnings(params()), () => params())
+const TYPE_NAME: Record<string, string> = { clinical: '阳性率预测', clinical_opinion: '舆情+阳性率预测' }
+const LEVEL_COLOR: Record<string, string> = { 常态: STATUS.normal, 关注: STATUS.watch, 预警: STATUS.alert }
 
-const LEVEL_COLOR: Record<LevelName, string> = { 常态: STATUS.normal, 关注: STATUS.watch, 预警: STATUS.alert }
-const range = ref<'26' | '52' | 'all'>('52')
-
-const region = computed(() => {
-  if (!filters.country) return '全球'
-  const c = meta.countryByIso(filters.country)?.name_zh ?? filters.country
-  const p = filters.province ? meta.provinceByCode(filters.province)?.name_zh : null
-  return p ? `${c} · ${p}` : c
+const rows = computed(() => req.data.value ?? [])
+const window = computed(() => warningWindow(rows.value, range.value))
+const groupKey = (row: WarningRecord) => JSON.stringify([
+  row.region_code, row.source_dataset, row.model_version, row.rule_version, row.rate_unit,
+])
+const forecastKey = (row: WarningRecord) => JSON.stringify([groupKey(row), row.forecast_type])
+const groups = computed(() => {
+  const entries = new Map<string, WarningRecord[]>()
+  for (const row of rows.value.filter((item) => item.record_type === 'forecast' && inWarningWindow(item.forecast_origin_date, window.value))) {
+    const key = forecastKey(row)
+    entries.set(key, [...(entries.get(key) ?? []), row])
+  }
+  return [...entries].map(([key, records]) => {
+    const origin = records.map((row) => row.forecast_origin_date ?? '').sort().at(-1) ?? ''
+    const forecasts = records.filter((row) => (row.forecast_origin_date ?? '') === origin)
+      .sort((left, right) => (left.horizon ?? Number.MAX_SAFE_INTEGER) - (right.horizon ?? Number.MAX_SAFE_INTEGER)
+        || (left.start_date ?? '').localeCompare(right.start_date ?? '') || left.id - right.id)
+    const row = forecasts[0]!
+    return { key, origin, forecasts, row, name: `${row.region_name ?? row.region_code ?? '未标注地区'} · ${row.source_dataset ?? '未标注数据集'} · ${TYPE_NAME[row.forecast_type ?? ''] ?? row.forecast_type ?? '未标注类型'}` }
+  }).sort((left, right) => right.origin.localeCompare(left.origin))
 })
-const subject = computed(() => {
-  if (!filters.pathogens.length) return '全部病原'
-  const names = filters.pathogens.map((c) => meta.pathogenByCode(c)?.name_zh ?? c)
-  return names.length > 2 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 种` : names.join('、')
+const active = computed(() => groups.value.find((item) => item.key === selected.value) ?? groups.value[0])
+watch(groups, (items) => {
+  if (!items.some((item) => item.key === selected.value)) selected.value = items[0]?.key ?? ''
 })
-
-const st = computed(() => statusOf(total.value))
-const labels = computed(() => weeks.value.map(isoWeek))
-const fcLabels = computed(() => {
-  const last = weeks.value.at(-1)
-  return last ? [1, 2, 3, 4].map((k) => isoWeek(addDaysIso(last, 7 * k))) : []
-})
-const fcRanges = computed(() => {
-  const last = weeks.value.at(-1)
-  return last ? [1, 2, 3, 4].map((k) => `${addDaysIso(last, 7 * k).slice(5)} 起`) : []
-})
+const subject = computed(() => active.value?.row ?? rows.value.find((row) => row.record_type === 'history' && inWarningWindow(row.end_date, window.value)))
+const grouped = computed(() => subject.value ? rows.value.filter((row) => groupKey(row) === groupKey(subject.value!)) : [])
+const selectedOrigin = computed(() => active.value?.origin ?? '')
+const forecasts = computed(() => active.value?.forecasts ?? [])
+const trend = computed(() => warningTrend(grouped.value, forecasts.value, window.value, horizon.value,
+  subject.value?.forecast_type ?? null))
+const firstForecast = computed(() => forecasts.value[0])
+const unit = computed(() => subject.value?.rate_unit === 'proportion_0_to_1' ? '%' : subject.value?.rate_unit ?? '原始值（单位未注明）')
+const valueOf = (value: number | null) => value === null ? null : value * (subject.value?.rate_unit === 'proportion_0_to_1' ? 100 : 1)
+const formatRate = (value: number | null | undefined, row = subject.value) => value == null ? '—'
+  : `${(value * (row?.rate_unit === 'proportion_0_to_1' ? 100 : 1)).toFixed(2)}${row?.rate_unit === 'proportion_0_to_1' ? '%' : ''}`
+const weekOf = (row: WarningRecord) => row.year != null && row.week != null
+  ? `${row.year}-W${String(row.week).padStart(2, '0')}` : row.start_date?.slice(0, 10) ?? `记录 ${row.id}`
+const colorOf = (row: WarningRecord | undefined) => LEVEL_COLOR[row?.level_name ?? ''] ?? INK_2
+const hasChartValues = computed(() => trend.value.some((point) =>
+  point.actual !== null || point.historical !== null || point.forecast !== null || point.threshold !== null))
+const listed = computed(() => showAll.value ? groups.value : groups.value.slice(0, 8))
+const counts = computed(() => ({
+  alarm: groups.value.filter((item) => item.row.is_alarm === 1).length,
+  watch: groups.value.filter((item) => item.row.level_name === '关注').length,
+  upcoming: groups.value.filter((item) => item.forecasts.some((row) => row.is_alarm === 1)).length,
+}))
+const forecastValues = (records: WarningRecord[]) => records.map((row) => row.predicted_rate).filter((value): value is number => value !== null)
+const barMax = computed(() => Math.max(...forecasts.value.flatMap((row) => [row.predicted_rate ?? 0, row.threshold_rate ?? 0]), 0.000001) * 1.4)
+const barW = (value: number | null) => `${Math.max(0, Math.min(100, ((value ?? 0) / barMax.value) * 100))}%`
+const accuracy = computed(() => warningAccuracy(rows.value, subject.value, window.value))
+const hasAccuracy = computed(() => accuracy.value.points.some((point) => point.samples > 0))
+const formatError = (value: number | null) => value === null ? '—' : `${value.toFixed(1)}%`
+const accuracyOption = computed<EChartsOption>(() => ({
+  grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
+  tooltip: { trigger: 'axis', valueFormatter: (value: any) => value == null ? '—' : `${Number(value).toFixed(1)}%` },
+  xAxis: { type: 'category', data: ['提前 1 周', '提前 2 周', '提前 3 周', '提前 4 周'] },
+  yAxis: { type: 'value', axisLabel: { formatter: (value: number) => `${value}%` } },
+  series: [{ type: 'bar', barWidth: 26, data: accuracy.value.points.map((point) => point.mape === null ? null : Number(point.mape.toFixed(1))),
+    itemStyle: { color: '#2B3A8C', borderRadius: [4, 4, 0, 0] },
+    label: { show: true, position: 'top', color: INK, formatter: (point: any) => point.value == null ? '—' : `${point.value}%` } }],
+}))
 
 const mainOption = computed<EChartsOption>(() => {
-  const n = range.value === 'all' ? total.value.length : Number(range.value)
-  const hv = total.value.slice(-n)
-  const hl = labels.value.slice(-n)
-  const hlv = st.value.history.slice(-n)
-  const x = [...hl, ...fcLabels.value]
-  if (!hv.length) return {}
-  const pad = (arr: (number | null)[], before: number, after: number) => [...Array(Math.max(before, 0)).fill(null), ...arr, ...Array(Math.max(after, 0)).fill(null)]
-  const last = hv.at(-1) ?? null
-  const bands: any[] = []
-  let i = 0
-  while (i < hlv.length) {
-    let j = i
-    while (j + 1 < hlv.length && hlv[j + 1] === hlv[i]) j++
-    if (hlv[i] !== '常态') bands.push([{ xAxis: x[i], itemStyle: { color: LEVEL_COLOR[hlv[i]], opacity: 0.13 } }, { xAxis: x[Math.min(j + 1, x.length - 1)] }])
-    i = j + 1
-  }
+  const points = trend.value
+  const labels = points.map((point) => point.label)
+  const historicalName = `历史预测（提前 ${horizon.value} 周）`
+  const latestName = '最新批次预测（1～4周）'
   return {
     grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
-    legend: { top: 0, left: 0, data: ['周声量', '预测', '80% 预测区间'] },
-    tooltip: { trigger: 'axis', valueFormatter: (v: any) => (v == null ? '—' : `${formatVolume(Number(v))} 条`) },
-    xAxis: { type: 'category', data: x, boundaryGap: false, axisLabel: { interval: Math.ceil(x.length / 9) } },
-    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => formatVolume(v) } },
+    legend: { top: 0, left: 0, data: ['历史实际值', historicalName, latestName, '阈值'] },
+    tooltip: { trigger: 'axis', valueFormatter: (value: any) => value == null ? '—' : `${Number(value).toFixed(2)}${unit.value === '%' ? '%' : ''}` },
+    xAxis: { type: 'category', data: labels, boundaryGap: false, axisLabel: { interval: Math.max(0, Math.ceil(labels.length / 9) - 1) } },
+    yAxis: { type: 'value', name: unit.value, axisLabel: { formatter: (value: number) => `${value}${unit.value === '%' ? '%' : ''}` } },
     series: [
-      {
-        name: '周声量', type: 'line', data: pad(hv, 0, 4), symbol: 'none', lineStyle: { color: INK, width: 2 }, itemStyle: { color: INK },
-        markArea: { silent: true, data: bands },
-        markLine: {
-          silent: true, symbol: 'none',
-          data: [
-            { yAxis: st.value.th.watch, lineStyle: { color: STATUS.watch, type: 'dashed', width: 1 }, label: { formatter: `关注线 ${formatVolume(st.value.th.watch)}`, color: '#B07D00', position: 'insideStartTop' } },
-            { yAxis: st.value.th.alert, lineStyle: { color: STATUS.alert, type: 'dashed', width: 1 }, label: { formatter: `预警线 ${formatVolume(st.value.th.alert)}`, color: STATUS.alert, position: 'insideStartTop' } },
-          ],
-        },
-      },
-      { name: '80% 预测区间', type: 'line', stack: 'band', data: pad([last, ...st.value.fc.lo], hv.length - 1, 0), symbol: 'none', lineStyle: { opacity: 0 }, itemStyle: { color: '#B9C0D6' }, tooltip: { show: false } },
-      {
-        name: '80% 预测区间', type: 'line', stack: 'band', symbol: 'none', lineStyle: { opacity: 0 }, itemStyle: { color: '#B9C0D6' }, areaStyle: { color: '#2B3A8C', opacity: 0.1 }, tooltip: { show: false },
-        data: pad([0, ...st.value.fc.hi.map((h, k) => h - st.value.fc.lo[k])], hv.length - 1, 0),
-      },
-      {
-        name: '预测', type: 'line', data: pad([last, ...st.value.fc.mean], hv.length - 1, 0), symbol: 'circle', symbolSize: 6,
+      { name: '历史实际值', type: 'line', symbol: 'none', connectNulls: false, lineStyle: { color: INK, width: 2 }, itemStyle: { color: INK },
+        data: points.map((point) => valueOf(point.actual)) },
+      { name: historicalName, type: 'line', symbol: 'circle', symbolSize: 4, connectNulls: false,
         lineStyle: { color: '#2B3A8C', width: 2, type: 'dashed' }, itemStyle: { color: '#2B3A8C' },
-        markLine: { silent: true, symbol: 'none', lineStyle: { color: '#C3C7CF' }, label: { formatter: '预测起点', color: INK_2 }, data: [{ xAxis: hl.at(-1) }] },
-      },
+        data: points.map((point) => valueOf(point.historical)) },
+      { name: latestName, type: 'line', symbol: 'diamond', symbolSize: 7, connectNulls: false,
+        lineStyle: { color: '#9EA8D2', width: 2, type: 'dotted' }, itemStyle: { color: '#9EA8D2' },
+        data: points.map((point) => valueOf(point.forecast)) },
+      { name: '阈值', type: 'line', symbol: 'none', connectNulls: false, lineStyle: { color: STATUS.alert, type: 'dashed', width: 1 }, itemStyle: { color: STATUS.alert },
+        data: points.map((point) => valueOf(point.threshold)) },
     ],
   }
 })
-
-const bt = computed(() => backtest(total.value))
-const btOption = computed<EChartsOption>(() => ({
-  grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
-  tooltip: { trigger: 'axis', valueFormatter: (v: any) => `${Number(v).toFixed(1)}%` },
-  xAxis: { type: 'category', data: ['提前 1 周', '提前 2 周', '提前 3 周', '提前 4 周'] },
-  yAxis: { type: 'value', axisLabel: { formatter: (v: number) => `${v}%` } },
-  series: [{ type: 'bar', barWidth: 26, data: bt.value.map((e) => Number((e * 100).toFixed(1))), itemStyle: { color: '#2B3A8C', borderRadius: [4, 4, 0, 0] },
-    label: { show: true, position: 'top', color: INK, formatter: (p: any) => `${p.value}%` } }],
-}))
-
-const counts = computed(() => ({
-  预警: selected.value.filter((r) => r.status.level === '预警').length,
-  关注: selected.value.filter((r) => r.status.level === '关注').length,
-  upcoming: selected.value.filter((r) => r.status.level !== '预警' && r.status.worst === '预警').length,
-}))
-function focus(code: string) { filters.pathogens = [code] }
-const showAll = ref(false)
-const listed = computed(() => (showAll.value ? ranked.value : ranked.value.slice(0, 8)))
-const barW = (v: number) => `${Math.min(100, (v / Math.max(st.value.th.alert * 1.4, 1)) * 100)}%`
 </script>
 
 <template>
   <div class="page">
     <header class="page-h">
       <div>
-        <h1>预警预测</h1>
-        <p>基于舆情周声量的 1–4 周预测与分级预警 · {{ region }} · {{ subject }}</p>
+        <h1>南方流感预警预测</h1>
+        <p>舆情和阳性率监测与预测预警<span v-if="window.start && window.end"> · {{ window.start }} 至 {{ window.end }}</span></p>
       </div>
       <div class="legend-h">
-        <span v-for="(c, k) in LEVEL_COLOR" :key="k"><i :style="{ background: c }"></i>{{ k }}</span>
-        <em>关注线 = 历史周声量 P75，预警线 = P90</em>
+        <span v-for="(color, name) in LEVEL_COLOR" :key="name"><i :style="{ background: color }"></i>{{ name }}</span>
+        <em>等级和阈值均以源表为准</em>
       </div>
     </header>
 
     <div class="grid-top">
-      <ChartCard title="声量监测与预测" :subtitle="`按周统计，最近完整周 ${labels.at(-1) ?? ''}`" :source="req.meta.value?.source"
-        :loading="req.loading.value" :error="req.error.value" :empty="!!req.data.value && !total.some((v) => v > 0)" @retry="req.reload()">
+      <ChartCard title="监测与预测" :source="req.meta.value?.source"
+        :loading="req.loading.value" :error="req.error.value" :empty="!!req.data.value && !hasChartValues"
+        empty-text="当前数据组暂无可展示的历史或预测值" @retry="req.reload()">
         <template #actions>
-          <div class="seg">
-            <button v-for="o in [{ k: '26', l: '近半年' }, { k: '52', l: '近一年' }, { k: 'all', l: '全部' }]" :key="o.k"
-              :class="{ on: range === o.k }" @click="range = o.k as any">{{ o.l }}</button>
+          <div class="seg" role="group" aria-label="预警时间范围">
+            <button v-for="item in [{ key: '26', label: '近半年' }, { key: '52', label: '近一年' }, { key: 'all', label: '全部' }]"
+              :key="item.key" :class="{ on: range === item.key }" :aria-pressed="range === item.key"
+              @click="range = item.key as WarningRange">{{ item.label }}</button>
+          </div>
+          <div class="seg" role="group" aria-label="历史预测提前周数">
+            <button v-for="weeks in [1, 2, 3, 4]" :key="weeks" :class="{ on: horizon === weeks }"
+              :aria-pressed="horizon === weeks" @click="horizon = weeks">提前 {{ weeks }} 周</button>
           </div>
         </template>
         <EChart :option="mainOption" height="340px" />
       </ChartCard>
 
       <section class="now">
-        <div class="now-h"><span>本周风险等级</span><em class="num">{{ labels.at(-1) }}</em></div>
-        <div class="level" :style="{ color: LEVEL_COLOR[st.level] }"><i :style="{ background: LEVEL_COLOR[st.level] }"></i>{{ st.level }}</div>
-        <div class="now-v num">{{ formatVolume(st.current) }}<small>条 / 周</small></div>
-        <div class="now-sub num">较上周 {{ st.change === null ? '—' : formatPct(st.change) }} · 预警线 {{ formatVolume(st.th.alert) }}</div>
-
-        <h4>未来 4 周预测</h4>
-        <ol class="fc">
-          <li v-for="(v, k) in st.fc.mean" :key="k">
-            <span class="w num">{{ fcLabels[k] }}<small>{{ fcRanges[k] }}</small></span>
-            <span class="bar"><b :style="{ width: barW(v), background: LEVEL_COLOR[st.fcLevels[k]] }"></b><u :style="{ left: barW(st.th.alert) }"></u></span>
-            <span class="v num">{{ formatVolume(v) }}</span>
-            <span class="chip" :style="{ color: LEVEL_COLOR[st.fcLevels[k]], borderColor: LEVEL_COLOR[st.fcLevels[k]] }">{{ st.fcLevels[k] }}</span>
-          </li>
-        </ol>
+        <div class="now-h"><span>本批次首周等级</span><em class="num">{{ firstForecast ? weekOf(firstForecast) : '—' }}</em></div>
+        <template v-if="firstForecast && !req.loading.value && !req.error.value">
+          <div class="level" :style="{ color: colorOf(firstForecast) }"><i :style="{ background: colorOf(firstForecast) }"></i>{{ firstForecast.level_name ?? '未提供等级' }}</div>
+          <div class="now-v num">{{ formatRate(firstForecast.predicted_rate) }}<small>预测值</small></div>
+          <div class="now-sub num">源表阈值 {{ formatRate(firstForecast.threshold_rate) }}</div>
+          <h4>本批次预测结果</h4>
+          <ol class="fc">
+            <li v-for="row in forecasts" :key="row.id">
+              <span class="w num">{{ weekOf(row) }}<small>提前 {{ row.horizon ?? '—' }} 周</small></span>
+              <span class="bar"><b :style="{ width: barW(row.predicted_rate), background: colorOf(row) }"></b><u v-if="row.threshold_rate !== null" :style="{ left: barW(row.threshold_rate) }"></u></span>
+              <span class="v num">{{ formatRate(row.predicted_rate) }}</span>
+              <span class="chip" :style="{ color: colorOf(row), borderColor: colorOf(row) }">{{ row.level_name ?? '未提供' }}</span>
+            </li>
+          </ol>
+        </template>
+        <p v-else class="now-sub">{{ req.loading.value ? '加载中…' : req.error.value ? '加载失败，请重试' : '暂无预测记录，不判定风险等级' }}</p>
         <dl class="ver">
-          <div><dt>预测模型</dt><dd>声量趋势模型 {{ MODEL_VERSION }}</dd></div>
-          <div><dt>输入</dt><dd>判真舆情天级声量（按周汇总）</dd></div>
-          <div><dt>数据截至</dt><dd class="num">{{ meta.asOf }}</dd></div>
+          <div><dt>预测模型</dt><dd :title="subject?.model_version ?? ''">{{ TYPE_NAME[subject?.forecast_type ?? ''] ?? '—' }}</dd></div>
+          <div><dt>预测起点</dt><dd class="num">{{ selectedOrigin.slice(0, 10) || '—' }}</dd></div>
+          <div><dt>预警数据截至</dt><dd>{{ req.meta.value?.as_of ?? '—' }}</dd></div>
         </dl>
       </section>
     </div>
 
     <div class="grid-bottom">
-      <ChartCard title="预测准确度" subtitle="过去 26 周滚动回测，平均绝对百分比误差，越低越好" :source="req.meta.value?.source" :loading="req.loading.value">
-        <div class="gain" v-if="!Number.isNaN(bt[0])">
-          <b class="num">{{ (bt[0] * 100).toFixed(1) }}%</b>
-          <span>提前 1 周预测声量的平均误差；提前 4 周为 {{ (bt[3] * 100).toFixed(1) }}%</span>
+      <ChartCard title="预测准确度" :source="req.meta.value?.source" :loading="req.loading.value"
+        :empty="!!req.data.value && !hasAccuracy"
+        :empty-text="subject?.region_code === 'South' ? '所选范围内暂无可共同配对的南方预测与非零真实值' : '当前仅评估南方预测'"
+        :error="req.error.value" @retry="req.reload()">
+        <div class="gain" v-if="hasAccuracy">
+          <b class="num">{{ formatError(accuracy.points[0]!.mape) }}</b>
+          <span>提前 1 周预测阳性率的平均误差；提前 4 周为 {{ formatError(accuracy.points[3]!.mape) }}</span>
         </div>
-        <EChart :option="btOption" height="210px" />
+        <EChart :option="accuracyOption" height="210px" />
       </ChartCard>
 
-      <ChartCard title="各病原预警清单" :subtitle="`${region}，按当前等级排序，点击查看该病原`" :source="req.meta.value?.source" :loading="req.loading.value">
+      <ChartCard title="预测预警清单" :source="req.meta.value?.source" :loading="req.loading.value"
+        :error="req.error.value" :empty="!!req.data.value && !groups.length" @retry="req.reload()">
         <div class="sum">
-          <span><b class="num" style="color: var(--alert)">{{ counts.预警 }}</b> 种预警</span>
-          <span><b class="num" style="color: #B07D00">{{ counts.关注 }}</b> 种关注</span>
-          <span><b class="num">{{ counts.upcoming }}</b> 种预计 4 周内进入预警</span>
+          <span><b class="num" style="color: var(--alert)">{{ counts.alarm }}</b> 组首周预警</span>
+          <span><b class="num" style="color: #B07D00">{{ counts.watch }}</b> 组首周关注</span>
+          <span><b class="num">{{ counts.upcoming }}</b> 组批次内有预警</span>
         </div>
         <table class="wl">
-          <thead><tr><th>病原</th><th>近 12 周</th><th class="r">本周声量</th><th class="r">较上周</th><th class="r">预警线</th><th>当前</th><th>4 周内</th></tr></thead>
+          <thead><tr><th>预测对象</th><th>预测走势</th><th class="r">首周预测</th><th class="r">预测起点</th><th class="r">阈值</th><th>首周等级</th><th>预警标记</th></tr></thead>
           <tbody>
-            <tr v-for="r in listed" :key="r.code" :class="{ on: filters.pathogens.length === 1 && filters.pathogens[0] === r.code }" @click="focus(r.code)">
-              <td><i class="dot" :style="{ background: r.color ?? OTHER_COLOR }"></i>{{ r.name }}</td>
-              <td><Sparkline :values="r.values.slice(-12)" :color="LEVEL_COLOR[r.status.level] === STATUS.normal ? '#5B6475' : LEVEL_COLOR[r.status.level]" :width="80" :height="22" /></td>
-              <td class="r num">{{ formatVolume(r.status.current) }}</td>
-              <td class="r num" :class="{ up: (r.status.change ?? 0) > 0.2 }">{{ r.status.change === null ? '—' : formatPct(r.status.change) }}</td>
-              <td class="r num">{{ formatVolume(r.status.th.alert) }}</td>
-              <td><span class="chip" :style="{ color: LEVEL_COLOR[r.status.level], borderColor: LEVEL_COLOR[r.status.level] }">{{ r.status.level }}</span></td>
-              <td><span class="chip" :style="{ color: LEVEL_COLOR[r.status.worst], borderColor: LEVEL_COLOR[r.status.worst] }">{{ r.status.worst }}</span></td>
+            <tr v-for="item in listed" :key="item.key" :class="{ on: active?.key === item.key }" @click="selected = item.key">
+              <td :title="`${item.row.model_version ?? ''} · ${item.row.rule_version ?? ''}`"><i class="dot" :style="{ background: colorOf(item.row) }"></i>{{ item.name }}</td>
+              <td><Sparkline :values="forecastValues(item.forecasts)" :color="colorOf(item.row)" :width="80" :height="22" /></td>
+              <td class="r num">{{ formatRate(item.row.predicted_rate, item.row) }}</td>
+              <td class="r num">{{ item.origin.slice(0, 10) || '—' }}</td>
+              <td class="r num">{{ formatRate(item.row.threshold_rate, item.row) }}</td>
+              <td><span class="chip" :style="{ color: colorOf(item.row), borderColor: colorOf(item.row) }">{{ item.row.level_name ?? '未提供' }}</span></td>
+              <td>{{ item.row.is_alarm === 1 ? '是' : item.row.is_alarm === 0 ? '否' : '未提供' }}</td>
             </tr>
           </tbody>
         </table>
-        <button v-if="ranked.length > 8" class="more" @click="showAll = !showAll">{{ showAll ? '收起' : `展开全部 ${ranked.length} 种病原` }}</button>
+        <button v-if="groups.length > 8" class="more" @click="showAll = !showAll">{{ showAll ? '收起' : `展开全部 ${groups.length} 组预测` }}</button>
       </ChartCard>
     </div>
   </div>
