@@ -1,53 +1,97 @@
 <script setup lang="ts">
 import type { EChartsOption } from 'echarts'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { getSymptoms, getVeracitySamples, getVeracitySummary } from '@/api/endpoints'
+import type { SymptomData, VeracityLabel, VeracitySummary } from '@/api/types'
 import EChart from '@/components/charts/EChart.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
-import { judgeSamples, LABEL_COLOR, LABEL_NAME, LEADS, summary, SYMPTOMS, type Label } from '@/mock/veracity'
+import SourceBadge from '@/components/common/SourceBadge.vue'
+import { useAsync } from '@/composables/useAsync'
+import { LABEL_COLOR, LABEL_NAME, LEADS, type Label } from '@/mock/veracity'
 import { useFiltersStore } from '@/stores/filters'
 import { SEQ_RAMP } from '@/theme/chart'
-import { daysBetween } from '@/utils/date'
+import { addDays, daysBetween } from '@/utils/date'
 import { formatVolume } from '@/utils/format'
+import { loadCursorPage } from '@/utils/cursor'
 
 const router = useRouter()
 const filters = useFiltersStore()
 const tab = ref<'veracity' | 'clues'>('veracity')
 
-const key = computed(() => JSON.stringify(filters.params()))
-const S = computed(() => summary(key.value, daysBetween(filters.start, filters.end) + 1))
-const share = (n: number) => n / S.value.sum.total
+const stats = useAsync(() => getVeracitySummary(filters.params()), () => filters.params(),
+  { datasets: ['veracity'], enabled: () => tab.value === 'veracity' })
+const emptySummary: VeracitySummary = {
+  sum: { total: 0, true: 0, false: 0, uncertain: 0, unknown: 0 }, daily: [], platforms: [], pathogens: [],
+  completed_days: 0, expected_days: 0, complete: false,
+}
+const S = computed(() => stats.data.value ?? emptySummary)
+const hasStats = computed(() => S.value.completed_days > 0)
+const share = (n: number) => S.value.sum.total ? n / S.value.sum.total : 0
 const order: Label[] = ['true', 'uncertain', 'false']
+const labelNames: Record<VeracityLabel, string> = { ...LABEL_NAME, unknown: '未分类' }
+const labelColors: Record<VeracityLabel, string> = { ...LABEL_COLOR, unknown: '#88909C' }
+const trendDays = computed(() => S.value.daily.flatMap((day, index, days) => {
+  const previous = days[index - 1]
+  return previous && daysBetween(previous.date, day.date) > 1
+    ? [{ ...emptySummary.sum, date: addDays(previous.date, 1) }, day] : [day]
+}))
 
 const trendOption = computed<EChartsOption>(() => ({
   grid: { left: 8, right: 8, top: 30, bottom: 4, containLabel: true },
   legend: { top: 0, left: 0 },
   tooltip: { trigger: 'axis', valueFormatter: (v: any) => `${(Number(v) * 100).toFixed(1)}%` },
-  xAxis: { type: 'category', data: S.value.daily.map((_, i) => `D${i + 1}`), show: false },
+  xAxis: { type: 'category', data: trendDays.value.map((day) => day.date), show: false },
   yAxis: { type: 'value', axisLabel: { formatter: (v: number) => `${Math.round(v * 100)}%` } },
   series: [
-    { name: '判假率', type: 'line', symbol: 'none', data: S.value.daily.map((d) => d.false / d.total), lineStyle: { color: LABEL_COLOR.false, width: 2 }, itemStyle: { color: LABEL_COLOR.false } },
-    { name: '存疑率', type: 'line', symbol: 'none', data: S.value.daily.map((d) => d.uncertain / d.total), lineStyle: { color: LABEL_COLOR.uncertain, width: 2 }, itemStyle: { color: LABEL_COLOR.uncertain } },
+    { name: '判假率', type: 'line', symbol: 'none', data: trendDays.value.map((d) => d.total ? d.false / d.total : null), lineStyle: { color: LABEL_COLOR.false, width: 2 }, itemStyle: { color: LABEL_COLOR.false } },
+    { name: '存疑率', type: 'line', symbol: 'none', data: trendDays.value.map((d) => d.total ? d.uncertain / d.total : null), lineStyle: { color: LABEL_COLOR.uncertain, width: 2 }, itemStyle: { color: LABEL_COLOR.uncertain } },
   ],
 }))
 
-const samples = judgeSamples()
 const labelFilter = ref<Label | 'all'>('all')
-const shownSamples = computed(() => samples.filter((s) => labelFilter.value === 'all' || s.label === labelFilter.value))
-const counts = computed(() => Object.fromEntries(order.map((l) => [l, samples.filter((s) => s.label === l).length])) as Record<Label, number>)
+const cursors = ref<(string | null)[]>([null])
+let sampleRequest = 0
+watch(() => [filters.params(), labelFilter.value], () => { cursors.value = [null]; sampleRequest += 1 }, { deep: true, flush: 'sync' })
+onBeforeUnmount(() => { sampleRequest += 1 })
+async function loadSamples() {
+  const request = ++sampleRequest
+  const params = { ...filters.params(), label: labelFilter.value, size: 20 }
+  return loadCursorPage((cursor) => getVeracitySamples({ ...params, cursor }), cursors.value[cursors.value.length - 1] ?? null,
+    () => request === sampleRequest, '样本')
+}
+const samples = useAsync(loadSamples, () => [filters.params(), labelFilter.value, cursors.value])
+const shownSamples = computed(() => samples.data.value?.items ?? [])
+function nextPage() {
+  const cursor = samples.data.value?.next_cursor
+  if (cursor && !samples.loading.value) cursors.value = [...cursors.value, cursor]
+}
+function previousPage() {
+  if (cursors.value.length > 1 && !samples.loading.value) cursors.value = cursors.value.slice(0, -1)
+}
 
 /* ---------- 线索发现 ---------- */
+const emptySymptoms: SymptomData = { symptoms: [], provinces: [], cells: [], completed_days: 0,
+  expected_days: 0, available_cells: 0, missing_cells: 0, invalid_cells: 0, reason: null }
+const symptoms = useAsync(async () => tab.value === 'clues' ? getSymptoms(filters.params())
+  : { data: emptySymptoms, meta: { source: 'real' as const, as_of: filters.end, note: null } },
+() => [tab.value, filters.params()], { datasets: ['daily_count'], enabled: () => tab.value === 'clues' })
+const symptomData = computed(() => symptoms.data.value ?? emptySymptoms)
 const heatOption = computed<EChartsOption>(() => {
-  const base = new Map(SYMPTOMS.provinces.map((p) => [p.code, p.n]))
-  const data = SYMPTOMS.cells.map(([s, p, n]) => [SYMPTOMS.provinces.findIndex((x) => x.code === p), SYMPTOMS.symptoms.indexOf(s), n / (base.get(p) || 1)])
-  const max = Math.max(...data.map((d) => d[2] as number))
+  const current = symptomData.value
+  const data = current.cells.filter((cell) => cell.count !== null).map((cell) => [
+    current.provinces.findIndex((province) => province.code === cell.province),
+    current.symptoms.indexOf(cell.symptom), cell.count as number,
+  ])
+  const max = Math.max(1, ...data.map((point) => point[2]!))
   return {
     grid: { left: 8, right: 8, top: 8, bottom: 40, containLabel: true },
     tooltip: {
-      formatter: (p: any) => `${SYMPTOMS.provinces[p.value[0]].name} · ${SYMPTOMS.symptoms[p.value[1]]}<br/>样本内提及率 <b>${(p.value[2] * 100).toFixed(1)}%</b>`,
+      formatter: (p: any) => `${current.provinces[p.value[0]]!.name} · ${current.symptoms[p.value[1]]}<br/>症状声量 <b>${formatVolume(p.value[2])}</b>`,
     },
-    xAxis: { type: 'category', data: SYMPTOMS.provinces.map((p) => p.name.replace(/省|市|自治区|壮族|维吾尔|回族|特别行政区/g, '')), splitArea: { show: false }, axisLabel: { interval: 0, fontSize: 11 } },
-    yAxis: { type: 'category', data: SYMPTOMS.symptoms },
+    xAxis: { type: 'category', data: current.provinces.map((province) => province.name.replace(/省|市|自治区|壮族|维吾尔|回族|特别行政区/g, '')), splitArea: { show: false }, axisLabel: { interval: 0, fontSize: 11 } },
+    yAxis: { type: 'category', data: current.symptoms },
+    dataZoom: [{ type: 'inside', yAxisIndex: 0, startValue: 0, endValue: 11, filterMode: 'filter' }],
     visualMap: { min: 0, max, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemHeight: 120, itemWidth: 8,
       inRange: { color: ['#F1F3F6', ...SEQ_RAMP] }, text: ['高', '低'], formatter: () => '' },
     series: [{ type: 'heatmap', data, itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: '#0E1726', borderWidth: 1 } } }],
@@ -76,80 +120,90 @@ function investigate(l: (typeof LEADS)[number]) {
       <section class="verdict">
         <div class="v-head">
           <div>
-            <span class="lbl">本期判定</span>
-            <b class="num">{{ formatVolume(S.sum.total) }}</b><small>条</small>
+            <span class="lbl">已更新数据</span>
+            <b class="num">{{ hasStats ? formatVolume(S.sum.total) : '—' }}</b><small>条</small>
           </div>
-          <span class="badge-mock">模拟</span>
+          <SourceBadge source="real" />
         </div>
         <div class="split">
           <div v-for="l in order" :key="l" class="seg-bar" :style="{ flex: S.sum[l], background: LABEL_COLOR[l] }" :title="`${LABEL_NAME[l]} ${S.sum[l]}`"></div>
+          <div v-if="S.sum.unknown" class="seg-bar" :style="{ flex: S.sum.unknown, background: labelColors.unknown }" :title="`未分类 ${S.sum.unknown}`"></div>
         </div>
         <div class="split-legend">
           <div v-for="l in order" :key="l" class="sl">
             <i :style="{ background: LABEL_COLOR[l] }"></i>
             <span>{{ LABEL_NAME[l] }}</span>
-            <b class="num">{{ (share(S.sum[l]) * 100).toFixed(1) }}%</b>
-            <em class="num">{{ formatVolume(S.sum[l]) }} 条</em>
+            <b class="num">{{ hasStats && S.sum.total ? (share(S.sum[l]) * 100).toFixed(1) + '%' : '—' }}</b>
+            <em class="num">{{ hasStats ? formatVolume(S.sum[l]) : '—' }} 条</em>
           </div>
           <div class="sl model">
-            <span>模型</span><b>veracity-zh-en-v0.3</b><em>判真阈值 0.80，存疑区间 0.45–0.80</em>
+            <span>模型名称</span><b>MoritzLaurer</b>
           </div>
         </div>
+        <p v-if="stats.loading.value" class="foot">正在加载判定统计…</p>
+        <p v-else-if="stats.error.value" class="foot">加载失败：{{ stats.error.value }}</p>
+        <p v-else class="foot">{{ stats.meta.value?.note }}<template v-if="S.sum.unknown"> 未分类 {{ formatVolume(S.sum.unknown) }} 条，计入记录总数。</template></p>
       </section>
 
       <div class="grid3">
-        <ChartCard title="判假率与存疑率走势" source="mock"><EChart :option="trendOption" height="200px" /></ChartCard>
-        <ChartCard title="各平台判假率" subtitle="判假条数 / 判定条数" source="mock">
+        <ChartCard title="判假率与存疑率走势" source="real" :loading="stats.loading.value" :has-data="!!S.sum.total" :error="stats.error.value" :empty="!S.sum.total" @retry="stats.reload()"><EChart :option="trendOption" height="200px" /></ChartCard>
+        <ChartCard title="各平台判假率" subtitle="判假条数 / 分类记录条数" source="real" :loading="stats.loading.value" :has-data="!!S.platforms.length" :error="stats.error.value" :empty="!S.platforms.length" @retry="stats.reload()">
           <ul class="rank">
             <li v-for="p in S.platforms.slice(0, 7)" :key="p.name"><span class="nm">{{ p.name }}</span>
-              <span class="bar"><i :style="{ width: (p.rate / S.platforms[0].rate) * 100 + '%' }"></i></span><b class="num">{{ (p.rate * 100).toFixed(1) }}%</b></li>
+              <span class="bar"><i :style="{ width: (p.rate / (S.platforms[0]?.rate || 1)) * 100 + '%' }"></i></span><b class="num">{{ (p.rate * 100).toFixed(1) }}%</b></li>
           </ul>
         </ChartCard>
-        <ChartCard title="各病原判假率" source="mock">
+        <ChartCard title="各病原判假率" source="real" :loading="stats.loading.value" :has-data="!!S.pathogens.length" :error="stats.error.value" :empty="!S.pathogens.length" @retry="stats.reload()">
           <ul class="rank">
             <li v-for="p in S.pathogens" :key="p.name"><span class="nm">{{ p.name }}</span>
-              <span class="bar"><i :style="{ width: (p.rate / S.pathogens[0].rate) * 100 + '%' }"></i></span><b class="num">{{ (p.rate * 100).toFixed(1) }}%</b></li>
+              <span class="bar"><i :style="{ width: (p.rate / (S.pathogens[0]?.rate || 1)) * 100 + '%' }"></i></span><b class="num">{{ (p.rate * 100).toFixed(1) }}%</b></li>
           </ul>
         </ChartCard>
       </div>
 
-      <ChartCard title="判定样本" subtitle="原文取自真实判真样本，判定结果为模拟；展开查看依据" source="mixed">
+      <ChartCard title="判定样本" subtitle="" source="real"
+        :loading="samples.loading.value" :has-data="!!shownSamples.length" :error="samples.error.value" :note="samples.meta.value?.note" @retry="samples.reload()">
         <template #actions>
           <div class="seg">
-            <button :class="{ on: labelFilter === 'all' }" @click="labelFilter = 'all'">全部 {{ samples.length }}</button>
-            <button v-for="l in order" :key="l" :class="{ on: labelFilter === l }" @click="labelFilter = l">{{ LABEL_NAME[l] }} {{ counts[l] }}</button>
+            <button :class="{ on: labelFilter === 'all' }" @click="labelFilter = 'all'">全部</button>
+            <button v-for="l in order" :key="l" :class="{ on: labelFilter === l }" @click="labelFilter = l">{{ LABEL_NAME[l] }}</button>
           </div>
         </template>
-        <el-table :data="shownSamples" size="small" row-key="id" max-height="460">
+        <el-table :data="shownSamples" size="small" row-key="id" max-height="460"
+          :empty-text="samples.data.value?.next_cursor ? '当前批次未找到匹配样本，可继续查找' : '当前筛选范围内暂无数据'">
           <el-table-column type="expand" width="32">
-            <template #default="{ row }">
+            <template #default>
               <div class="why">
                 <div>
                   <h5>判定依据</h5>
-                  <ol><li v-for="r in row.reasons" :key="r">{{ r }}</li></ol>
+                  <ol><li>源表未提供判定依据</li></ol>
                 </div>
                 <div>
                   <h5>核验</h5>
                   <ul class="checks">
-                    <li v-for="c in row.checks" :key="c.name"><span class="ck" :class="c.ok === true ? 'y' : c.ok === false ? 'n' : 'u'">{{ c.ok === true ? '✓' : c.ok === false ? '✕' : '?' }}</span>
-                      <b>{{ c.name }}</b><em>{{ c.detail }}</em></li>
+                    <li><span class="ck u">?</span><b>暂无核验信息</b><em>源表未提供</em></li>
                   </ul>
                 </div>
               </div>
             </template>
           </el-table-column>
           <el-table-column label="判定" width="74">
-            <template #default="{ row }"><span class="lab" :style="{ color: LABEL_COLOR[row.label as Label], borderColor: LABEL_COLOR[row.label as Label] }">{{ LABEL_NAME[row.label as Label] }}</span></template>
+            <template #default="{ row }"><span class="lab" :style="{ color: labelColors[row.label as VeracityLabel], borderColor: labelColors[row.label as VeracityLabel] }">{{ labelNames[row.label as VeracityLabel] }}</span></template>
           </el-table-column>
           <el-table-column label="置信度" width="110">
-            <template #default="{ row }"><span class="conf"><i :style="{ width: row.confidence * 100 + '%', background: LABEL_COLOR[row.label as Label] }"></i></span><span class="num cv">{{ row.confidence.toFixed(2) }}</span></template>
+            <template #default="{ row }"><span class="conf"><i :style="{ width: (row.confidence ?? 0) * 100 + '%', background: labelColors[row.label as VeracityLabel] }"></i></span><span class="num cv">{{ row.confidence === null ? '—' : row.confidence.toFixed(2) }}</span></template>
           </el-table-column>
           <el-table-column prop="headline" label="原文" min-width="380" show-overflow-tooltip />
-          <el-table-column prop="pathogen" label="命中病原" width="110" />
+          <el-table-column prop="pathogen" label="关键字" width="110" />
           <el-table-column prop="source" label="来源" width="120" show-overflow-tooltip />
           <el-table-column prop="place" label="地区" width="110" />
-          <el-table-column label="发布时间" width="100"><template #default="{ row }"><span class="num">{{ row.pub_time.slice(0, 10) }}</span></template></el-table-column>
+          <el-table-column label="发布时间" width="100"><template #default="{ row }"><span class="num">{{ row.pub_date ?? row.pub_time.slice(0, 10) }}</span></template></el-table-column>
         </el-table>
+        <div class="foot">
+          <el-button size="small" :disabled="samples.loading.value || cursors.length === 1" @click="previousPage">上一页</el-button>
+          <span> 第 {{ cursors.length }} 页 </span>
+          <el-button size="small" :disabled="samples.loading.value || !samples.data.value?.next_cursor" @click="nextPage">{{ !shownSamples.length && samples.data.value?.next_cursor ? '继续查找' : '下一页' }}</el-button>
+        </div>
       </ChartCard>
     </template>
 
@@ -175,9 +229,12 @@ function investigate(l: (typeof LEADS)[number]) {
             </article>
           </div>
         </ChartCard>
-        <ChartCard title="症状聚集" subtitle="近一年国内判真样本中，各省提到某症状的比例" source="real">
+        <ChartCard title="症状聚集" subtitle="所选时间内各省症状声量" :source="symptoms.meta.value?.source"
+          :loading="symptoms.loading.value" :has-data="!!symptomData.available_cells" :error="symptoms.error.value" :note="symptoms.meta.value?.note"
+          :empty="!!symptoms.data.value && !symptomData.available_cells"
+          :empty-text="symptomData.reason ?? '暂无症状统计数据'" @retry="symptoms.reload()">
           <EChart :option="heatOption" height="420px" />
-          <p class="foot">样本为每日抽样的判真舆情，提及率反映讨论焦点，不等同于发病率。</p>
+          <p class="foot">数据来自 MySQL 声量表；滚轮查看其他症状。</p>
         </ChartCard>
       </div>
     </template>
