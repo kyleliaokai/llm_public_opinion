@@ -8,6 +8,7 @@ withDefaults(defineProps<{
   source?: Source
   note?: string | null
   loading?: boolean
+  hasData?: boolean
   error?: string | null
   empty?: boolean
   emptyText?: string
@@ -25,15 +26,17 @@ defineEmits<{ retry: [] }>()
       <SourceBadge v-if="source" :source="source" />
     </header>
     <p v-if="note" class="card-note">{{ note }}</p>
+    <p v-if="hasData && (loading || error)" class="card-note" role="status">
+      {{ loading ? '正在更新，当前显示上次结果' : `更新失败，保留上次结果：${error}` }}
+    </p>
     <div class="card-b">
-      <div v-if="error" class="state err">
+      <div v-if="error && !hasData" class="state err">
         <span>加载失败：{{ error }}</span>
-        <button @click="$emit('retry')">重试</button>
       </div>
       <div v-else-if="empty && !loading" class="state">{{ emptyText }}</div>
       <template v-else>
         <slot />
-        <div v-if="loading" class="loading"><span class="spinner"></span></div>
+        <div v-if="loading && !hasData" class="loading"><span class="spinner"></span></div>
       </template>
     </div>
   </section>

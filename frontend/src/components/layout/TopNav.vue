@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 
-defineProps<{ asOf: string | null }>()
 const route = useRoute()
 const app = useAppStore()
 
@@ -31,7 +30,6 @@ const isOverview = computed(() => route.path === '/overview')
         :class="{ on: route.path === it.to || route.meta.nav === it.to }">{{ it.label }}</router-link>
     </nav>
     <div class="right">
-      <span class="as-of num">数据截至 {{ asOf ?? '—' }}</span>
       <button class="ghost" :class="{ active: app.demoMode }" @click="app.toggleDemo()">
         演示模式{{ app.demoMode ? '·开' : '' }}
       </button>
@@ -60,7 +58,6 @@ const isOverview = computed(() => route.path === '/overview')
 .nav-item:hover { color: var(--ink); }
 .nav-item.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 .right { display: flex; align-items: center; gap: 10px; }
-.as-of { color: var(--ink-2); font-size: 12px; }
 .ghost, .solid { height: 28px; padding: 0 10px; border-radius: 6px; font-size: 12px; cursor: pointer; }
 .ghost { border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .ghost.active { border-color: var(--ink); }

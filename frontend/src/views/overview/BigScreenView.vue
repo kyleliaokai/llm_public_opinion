@@ -26,7 +26,7 @@ let clock = 0
 let rot = 0
 
 const mapParams = () => ({ ...filters.params(), country: undefined, province: undefined })
-const world = useAsync(() => getWorld(mapParams()), () => mapParams())
+const world = useAsync(() => getWorld(mapParams()), () => mapParams(), { datasets: ['daily_count'] })
 const top = computed(() => (world.data.value?.items ?? []).slice(0, 8))
 const breaks = computed(() => volumeBreaks((world.data.value?.items ?? []).map((i) => i.value)))
 const loop = computed(() => [[], ...meta.pathogens.filter((p) => p.color).slice(0, 5).map((p) => [p.code])])
@@ -67,13 +67,15 @@ const date = computed(() => now.value.toLocaleDateString('zh-CN', { year: 'numer
       </header>
       <KpiRow class="kpis" />
       <div class="mid">
-        <ChartCard title="国家声量排行" subtitle="TOP8" :source="world.meta.value?.source" class="rank-card">
+        <ChartCard title="国家声量排行" subtitle="TOP8" :source="world.meta.value?.source" class="rank-card"
+          :loading="world.loading.value" :has-data="!!world.data.value" :error="world.error.value" @retry="world.reload()">
           <ol class="rank">
             <li v-for="(r, i) in top" :key="r.iso3"><span class="n num">{{ i + 1 }}</span><b>{{ r.name }}<em v-if="r.surge">▲</em></b>
               <span class="bar"><i :style="{ width: (r.value / (top[0]?.value || 1)) * 100 + '%', background: volumeColor(r.value, breaks) }"></i></span><span class="v num">{{ formatVolume(r.value) }}</span></li>
           </ol>
         </ChartCard>
-        <ChartCard title="全球舆情态势" :subtitle="current" :source="world.meta.value?.source" class="map-card">
+        <ChartCard title="全球舆情态势" :subtitle="current" :source="world.meta.value?.source" class="map-card"
+          :loading="world.loading.value" :has-data="!!world.data.value" :error="world.error.value" @retry="world.reload()">
           <WorldDotMap :items="world.data.value?.items ?? []" :max="world.data.value?.max ?? 0" :selected="null" />
         </ChartCard>
         <div class="side"><PathogenDonut /><OpinionFeed class="feed-card" /></div>

@@ -22,6 +22,7 @@ onMounted(async () => {
   try {
     await router.isReady()
     const asOf = await meta.loadAsOf()
+    filters.coverageStart = meta.info?.coverage_start ?? asOf
     filters.applyQuery(route.query, asOf)
     filters.ready = false
     await meta.loadOptions({ start: filters.start, end: filters.end })
@@ -59,7 +60,7 @@ watch(() => [filters.start, filters.end], ([start, end]) => {
     <router-view v-if="filters.ready || route.path === '/login'" />
   </div>
   <div v-else class="shell">
-    <TopNav :as-of="meta.asOf" />
+    <TopNav />
     <div v-if="meta.info?.last_sync_status === 'failed'" class="banner">
       数据同步失败，当前显示 {{ meta.info.last_sync_at ?? '上一次成功同步' }} 时的数据
     </div>

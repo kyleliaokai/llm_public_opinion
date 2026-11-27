@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import func, select
 
 from app.api.deps import get_as_of
 from app.core.envelope import envelope
 from app.core.filters import FilterContext, Filters, parse_filters
 from app.dicts.repo import list_countries, list_pathogens, list_provinces
 from app.store.db import meta_get
+from app.store.schema import daily_count, opinion, veracity_daily
 
 router = APIRouter(prefix="/api/meta", tags=["meta"])
 
@@ -16,14 +18,26 @@ def _range_only(ctx: FilterContext) -> Filters:
 @router.get("/as-of")
 def as_of(request: Request):
     engine = request.app.state.engine
-    rows = meta_get(engine, "daily_count_rows")
+    source = request.app.state.results
+    if source is not None:
+        tables = source.table_status()
+        rows = tables["daily_count"]["rows"]
+        starts = [tables[key]["first"] for key in ("domestic", "overseas", "daily_count") if tables[key]["first"]]
+    else:
+        rows = meta_get(engine, "daily_count_rows")
+        with engine.connect() as conn:
+            starts = [conn.execute(select(func.min(column))).scalar()
+                      for column in (daily_count.c.stat_date, opinion.c.pub_date, veracity_daily.c.stat_date)]
+        starts = [value for value in starts if value]
+    cutoff = get_as_of(engine, request.app.state.settings, source)
     data = {
-        "as_of": get_as_of(engine, request.app.state.settings).isoformat(),
+        "coverage_start": min(starts) if starts else None,
+        "as_of": cutoff.isoformat(),
         "last_sync_at": meta_get(engine, "last_sync_at"),
         "last_sync_status": meta_get(engine, "last_sync_status"),
         "daily_count_rows": int(rows) if rows else 0,
     }
-    return envelope(data, source="real", as_of=get_as_of(engine, request.app.state.settings))
+    return envelope(data, source="real", as_of=cutoff)
 
 
 @router.get("/pathogens")

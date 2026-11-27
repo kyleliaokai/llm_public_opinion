@@ -20,8 +20,12 @@ def get_volume(request: Request) -> VolumeProvider:
     return request.app.state.volume
 
 
-def get_as_of(engine: Engine, settings: Settings) -> date:
+def get_as_of(engine: Engine, settings: Settings, source=None) -> date:
     if settings.as_of_override:
         return settings.as_of_override
+    if source is not None:
+        tables = source.table_status()
+        dates = [tables[key]["latest"] for key in ("domestic", "overseas", "daily_count") if tables[key]["latest"]]
+        return date.fromisoformat(max(dates)) if dates else date.today()
     v = meta_get(engine, "as_of")
     return date.fromisoformat(v) if v else date.today()

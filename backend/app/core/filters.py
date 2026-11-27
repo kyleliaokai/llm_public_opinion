@@ -35,19 +35,13 @@ def parse_filters(
     from app.dicts.repo import list_countries, list_pathogens, list_provinces
 
     engine = request.app.state.engine
-    as_of = get_as_of(engine, request.app.state.settings)
+    as_of = get_as_of(engine, request.app.state.settings, request.app.state.results)
     notes: list[str] = []
 
-    if start and end and start > end:
-        raise HTTPException(422, detail="开始日期晚于结束日期")
     end = end or as_of
-    if end > as_of:
-        if start is None or start <= as_of:
-            end = as_of
-            notes.append(f"结束日期已截至数据截至日 {as_of.isoformat()}")
-        else:
-            notes.append(f"所选时间范围晚于数据截至日 {as_of.isoformat()}")
     start = start or end - timedelta(days=DEFAULT_DAYS - 1)
+    if start > end:
+        raise HTTPException(422, detail="开始日期晚于结束日期")
 
     known = {p["code"] for p in list_pathogens(engine)}
     asked = [c.strip() for c in pathogens.split(",") if c.strip()]

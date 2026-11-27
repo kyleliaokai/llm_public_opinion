@@ -18,13 +18,14 @@ export const useFiltersStore = defineStore('filters', {
     start: '',
     end: '',
     preset: '30d' as Preset,
+    coverageStart: COVERAGE_START,
     ready: false,
   }),
   actions: {
     setPreset(p: Exclude<Preset, 'custom'>, asOf: string) {
       this.preset = p
       this.end = asOf
-      this.start = p === 'all' ? COVERAGE_START : addDays(asOf, -(PRESET_DAYS[p] - 1))
+      this.start = p === 'all' ? (this.coverageStart < asOf ? this.coverageStart : asOf) : addDays(asOf, -(PRESET_DAYS[p] - 1))
     },
     setCustom(start: string, end: string) {
       this.preset = 'custom'

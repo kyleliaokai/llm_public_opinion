@@ -91,6 +91,22 @@ opinion_pathogen = Table(
     PrimaryKeyConstraint("doc_key", "pathogen_code"),
     Index("ix_opinion_pathogen_code", "pathogen_code"),
 )
+daily_count = Table(
+    "daily_count", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("stat_date", String, nullable=False),
+    Column("scope", String),
+    Column("keyword", String),
+    Column("province_name", String),
+    Column("country", String),
+    Column("pathogen_code", String),
+    Column("country_iso3", String),
+    Column("province_code", String),
+    Column("opinion_count", Integer, nullable=False),
+    Index("ix_daily_count_date", "stat_date"),
+    Index("ix_daily_count_pathogen", "pathogen_code"),
+    Index("ix_daily_count_region", "country_iso3", "province_code"),
+)
 flu_warning = Table(
     "flu_warning", metadata,
     Column("id", Integer, primary_key=True),
@@ -117,4 +133,146 @@ meta_kv = Table(
     "meta_kv", metadata,
     Column("key", String, primary_key=True),
     Column("value", Text),
+)
+
+result_day_state = Table(
+    "result_day_state", metadata,
+    Column("dataset", String, primary_key=True),
+    Column("stat_date", String, primary_key=True),
+    Column("identity", String, nullable=False),
+    Column("finished_at", String, nullable=False),
+)
+result_daily = Table(
+    "result_daily", metadata,
+    Column("dataset", String, primary_key=True),
+    Column("stat_date", String, primary_key=True),
+    Column("group_key", String, primary_key=True),
+    Column("payload", Text, nullable=False),
+)
+result_daily_stage = Table(
+    "result_daily_stage", metadata,
+    Column("dataset", String, primary_key=True),
+    Column("stat_date", String, primary_key=True),
+    Column("group_key", String, primary_key=True),
+    Column("payload", Text, nullable=False),
+)
+
+result_partition = Table(
+    "result_partition", metadata,
+    Column("dataset", String, primary_key=True),
+    Column("stat_date", String, primary_key=True),
+    Column("identity", String, nullable=False),
+    Column("format_version", Integer, nullable=False),
+    Column("dictionary_version", String, nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("row_count", Integer, nullable=False),
+    Column("finished_at", String, nullable=False),
+)
+result_version = Table(
+    "result_version", metadata,
+    Column("dataset", String, primary_key=True),
+    Column("identity", String, nullable=False),
+    Column("revision", Integer, nullable=False),
+    Column("published_at", String, nullable=False),
+)
+result_partition_stage = Table(
+    "result_partition_stage", metadata,
+    Column("dataset", String, primary_key=True),
+    Column("stat_date", String, primary_key=True),
+    Column("build_id", String, primary_key=True),
+    Column("group_key", String, primary_key=True),
+    Column("payload", Text, nullable=False),
+)
+result_volume = Table(
+    "result_volume", metadata,
+    Column("stat_date", String, primary_key=True),
+    Column("group_key", String, primary_key=True),
+    Column("scope", String),
+    Column("keyword", String),
+    Column("country", String),
+    Column("province_name", String),
+    Column("country_iso3", String),
+    Column("province_code", String),
+    Column("pathogen_code", String),
+    Column("opinion_count", Integer),
+    Index("ix_result_volume_pathogen_date", "pathogen_code", "stat_date"),
+    Index("ix_result_volume_region_date", "country_iso3", "province_code", "stat_date"),
+    Index("ix_result_volume_keyword_date", "keyword", "stat_date"),
+)
+result_volume_stage = Table(
+    "result_volume_stage", metadata,
+    Column("build_id", String, primary_key=True),
+    Column("stat_date", String, primary_key=True),
+    Column("group_key", String, primary_key=True),
+    Column("scope", String),
+    Column("keyword", String),
+    Column("country", String),
+    Column("province_name", String),
+    Column("country_iso3", String),
+    Column("province_code", String),
+    Column("pathogen_code", String),
+    Column("opinion_count", Integer),
+)
+
+result_pending_state = Table(
+    "result_pending_state", metadata,
+    Column("stat_date", String, primary_key=True),
+    Column("identity", String, nullable=False),
+    Column("dictionary_version", String, nullable=False),
+    Column("finished_at", String, nullable=False),
+)
+result_pending = Table(
+    "result_pending", metadata,
+    Column("stat_date", String, primary_key=True),
+    Column("kind", String, primary_key=True),
+    Column("alias_folded", String, primary_key=True),
+    Column("alias_raw", String, nullable=False),
+    Column("scope", String, nullable=False),
+    Column("count", Integer, nullable=False),
+)
+result_pending_stage = Table(
+    "result_pending_stage", metadata,
+    Column("build_id", String, primary_key=True),
+    Column("kind", String, primary_key=True),
+    Column("alias_folded", String, primary_key=True),
+    Column("alias_raw", String, nullable=False),
+    Column("scope", String, nullable=False),
+    Column("count", Integer, nullable=False),
+)
+
+veracity_daily = Table(
+    "veracity_daily", metadata,
+    Column("stat_date", String, nullable=False),
+    Column("group_key", String, nullable=False),
+    Column("scope", String, nullable=False),
+    Column("country_iso3", String, nullable=False),
+    Column("province_code", String, nullable=False),
+    Column("source", String, nullable=False),
+    Column("pathogens", Text, nullable=False),
+    Column("label", String, nullable=False),
+    Column("symptoms", Text, nullable=False),
+    Column("sample_count", Integer, nullable=False),
+    Column("scored_count", Integer, nullable=False),
+    PrimaryKeyConstraint("stat_date", "group_key"),
+    Index("ix_veracity_region_date", "country_iso3", "province_code", "stat_date"),
+)
+veracity_day_state = Table(
+    "veracity_day_state", metadata,
+    Column("stat_date", String, primary_key=True),
+    Column("fingerprint", String, nullable=False),
+    Column("sample_count", Integer, nullable=False),
+    Column("finished_at", String, nullable=False),
+)
+
+ingest_job = Table(
+    "ingest_job", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("task", String, nullable=False),
+    Column("identity", String, nullable=False),
+    Column("started_at", String, nullable=False),
+    Column("heartbeat_at", String, nullable=False),
+    Column("finished_at", String),
+    Column("status", String, nullable=False),
+    Column("details", Text, nullable=False),
+    Index("ix_ingest_job_task", "task", "id"),
 )

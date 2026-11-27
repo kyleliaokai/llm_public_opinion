@@ -12,7 +12,7 @@ import { formatVolume } from '@/utils/format'
 
 const filters = useFiltersStore()
 const meta = useMetaStore()
-const { data, meta: m, loading, error, reload } = useAsync(() => getTrend(filters.params()), () => filters.params())
+const { data, meta: m, loading, error, reload } = useAsync(() => getTrend(filters.params()), () => filters.params(), { datasets: ['daily_count'] })
 
 const slices = computed(() => {
   if (!data.value) return []
@@ -37,7 +37,7 @@ const option = computed<EChartsOption>(() => ({
 
 <template>
   <ChartCard title="病原构成" subtitle="声量占比" :source="m?.source" :note="m?.note" :loading="loading" :error="error"
-    :empty="!slices.length" @retry="reload">
+    :has-data="!!data" :empty="!slices.length" @retry="reload">
     <div v-if="single" class="hero">
       <i class="sw" :style="{ background: slices[0].color }"></i>
       <span class="hero-name">{{ slices[0].name }}</span>

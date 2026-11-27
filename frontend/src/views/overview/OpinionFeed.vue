@@ -1,19 +1,38 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getOpinions } from '@/api/endpoints'
 import ChartCard from '@/components/common/ChartCard.vue'
 import { useAsync } from '@/composables/useAsync'
 import { useFiltersStore } from '@/stores/filters'
 import { useMetaStore } from '@/stores/meta'
 import { daysBetween } from '@/utils/date'
+import { loadCursorPage } from '@/utils/cursor'
 
 const filters = useFiltersStore()
 const meta = useMetaStore()
-const { data, meta: m, loading, error, reload } = useAsync(() => getOpinions({ ...filters.params(), size: 20 }), () => filters.params())
+let requestId = 0
+const cursor = ref<string | null>(null)
+watch(() => filters.params(), () => { cursor.value = null; requestId += 1 }, { deep: true, flush: 'sync' })
+async function loadOpinions() {
+  const request = ++requestId
+  const params = { ...filters.params(), size: 20 }
+  return loadCursorPage((next) => getOpinions({ ...params, cursor: next }), cursor.value,
+    () => request === requestId, '新闻')
+}
+const { data, meta: m, loading, error, reload } = useAsync(loadOpinions, () => [filters.params(), cursor.value])
+
+function refresh() {
+  if (cursor.value) cursor.value = null
+  else void reload()
+}
 
 let timer: number | undefined
-onMounted(() => { timer = window.setInterval(reload, 60_000) })
-onBeforeUnmount(() => window.clearInterval(timer))
+onMounted(() => {
+  timer = window.setInterval(() => {
+    if (!loading.value && (data.value?.items.length || !data.value?.next_cursor)) refresh()
+  }, 60_000)
+})
+onBeforeUnmount(() => { requestId += 1; window.clearInterval(timer) })
 
 function place(o: { province_name: string | null; country_name: string | null }) {
   return o.province_name ?? o.country_name ?? '未知地区'
@@ -31,7 +50,11 @@ const tag = (code: string) => meta.pathogenByCode(code)?.name_zh ?? code
 
 <template>
   <ChartCard title="实时舆情" subtitle="判真样本" :source="m?.source" :note="m?.note" :loading="loading" :error="error"
-    :empty="!data?.items.length" @retry="reload">
+    :has-data="!!data?.items.length" :empty="!data?.items.length"
+    :empty-text="data?.next_cursor ? '当前批次未找到匹配新闻，可继续查找' : '当前筛选范围内暂无数据'" @retry="reload">
+    <template #actions>
+      <button v-if="data?.next_cursor && !data.items.length" :disabled="loading" @click="cursor = data.next_cursor">继续查找</button>
+    </template>
     <ul class="feed">
       <li v-for="o in data?.items" :key="o.id" class="opinion-item">
         <div class="fm">

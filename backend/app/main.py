@@ -1,37 +1,31 @@
 import logging
 from contextlib import asynccontextmanager
-
-from apscheduler.schedulers.background import BackgroundScheduler
+import pymysql
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from app.api import meta as meta_api
+from app.api import ingest as ingest_api
 from app.api import opinions as opinions_api
 from app.api import overview as overview_api
+from app.api import warning as warning_api
+from app.api import veracity as veracity_api
 from app.core.config import Settings
 from app.dicts.seed import SEEDS_DIR, seed_dicts
-from app.providers.volume import MockVolumeProvider
+from app.providers.results import ResultSource
+from app.providers.cache import QueryCache
+from app.providers.publications import PublicationEvents
+from app.providers.volume import DirectVolumeProvider, RealVolumeProvider
 from app.store.db import init_schema, make_engine
-from app.sync.runner import cache_is_empty, run_sync
-from app.sync.source import MySQLSource
+from app.sync.worker import BackgroundWorker
 
 log = logging.getLogger(__name__)
 
 
-def _start_scheduler(app: FastAPI) -> BackgroundScheduler:
-    settings: Settings = app.state.settings
-    engine = app.state.engine
-
-    def job():
-        result = run_sync(engine, MySQLSource(settings))
-        log.info("sync finished: %s", result)
-
-    sched = BackgroundScheduler(daemon=True)
-    sched.add_job(job, "interval", minutes=settings.sync_interval_minutes, id="sync",
-                  max_instances=1, coalesce=True)
-    if cache_is_empty(engine):
-        sched.add_job(job, id="sync-initial", max_instances=1)
-    sched.start()
-    return sched
+def _start_worker(app: FastAPI) -> BackgroundWorker:
+    worker = BackgroundWorker(app.state.settings)
+    worker.start()
+    return worker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,20 +36,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        sched = _start_scheduler(app) if settings.sync_enabled and not settings.offline else None
+        worker = _start_worker(app) if settings.sync_enabled and not settings.offline else None
         try:
             yield
         finally:
-            if sched:
-                sched.shutdown(wait=False)
+            if worker:
+                worker.shutdown(wait=False)
 
     app = FastAPI(title="舆情多智能体研判平台", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
-    app.state.volume = MockVolumeProvider(engine)
+    app.state.veracity_cache = QueryCache()
+    app.state.publications = PublicationEvents(engine, settings)
+    app.state.results = None if settings.offline else ResultSource(settings, engine=engine)
+    app.state.volume = (DirectVolumeProvider(engine, app.state.results) if app.state.results is not None
+                        else RealVolumeProvider(engine))
+
+    @app.exception_handler(pymysql.MySQLError)
+    async def database_error(request, exc):
+        log.exception("result table query failed", exc_info=exc)
+        return JSONResponse(status_code=503, content={"detail": "数据库查询失败，请重试"})
     app.include_router(meta_api.router)
     app.include_router(opinions_api.router)
     app.include_router(overview_api.router)
+    app.include_router(warning_api.router)
+    app.include_router(veracity_api.router)
+    app.include_router(ingest_api.router)
 
     @app.get("/api/health")
     def health():

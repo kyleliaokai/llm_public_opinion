@@ -18,8 +18,10 @@ const isChina = computed(() => filters.country === 'CHN')
 
 // The map and the ranking ignore the selected region: they always show the full layer (world or China).
 const mapParams = () => ({ ...filters.params(), country: undefined, province: undefined })
-const world = useAsync(() => getWorld(mapParams()), () => [mapParams(), isChina.value])
-const china = useAsync(() => getChina(mapParams()), () => [mapParams(), isChina.value])
+const world = useAsync(() => getWorld(mapParams()), () => [mapParams(), isChina.value],
+  { datasets: ['daily_count'], enabled: () => !isChina.value })
+const china = useAsync(() => getChina(mapParams()), () => [mapParams(), isChina.value],
+  { datasets: ['daily_count'], enabled: () => isChina.value })
 
 const layer = computed(() => (isChina.value ? china : world))
 const rows = computed(() => isChina.value
@@ -40,7 +42,7 @@ function onSelect(id: string) {
       <CountryRanking :rows="rows" :mode="isChina ? 'china' : 'world'" :selected="selectedId" :source="layer.meta.value?.source"
         :loading="layer.loading.value" :error="layer.error.value" @select="onSelect" @retry="layer.reload()" />
       <ChartCard :title="isChina ? '中国舆情态势' : '全球舆情态势'" subtitle="按声量分级着色" :source="layer.meta.value?.source"
-        :note="layer.meta.value?.note" :loading="layer.loading.value" :error="layer.error.value" @retry="layer.reload()">
+        :note="layer.meta.value?.note" :loading="layer.loading.value" :has-data="!!layer.data.value" :error="layer.error.value" @retry="layer.reload()">
         <ChinaMap v-if="isChina" :items="china.data.value?.items ?? []" :max="china.data.value?.max ?? 0"
           :selected="filters.province" @select="(c) => filters.setProvince(c)" @back="filters.setCountry(null)" />
         <WorldDotMap v-else :items="world.data.value?.items ?? []" :max="world.data.value?.max ?? 0"

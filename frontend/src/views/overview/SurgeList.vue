@@ -7,7 +7,7 @@ import { useFiltersStore } from '@/stores/filters'
 import { formatPct } from '@/utils/format'
 
 const filters = useFiltersStore()
-const { data, meta: m, loading, error, reload } = useAsync(() => getSurges(filters.params()), () => filters.params())
+const { data, meta: m, loading, error, reload } = useAsync(() => getSurges(filters.params()), () => filters.params(), { datasets: ['daily_count'] })
 
 function focus(s: Surge) {
   if (s.province) filters.setProvince(s.province)
@@ -18,7 +18,7 @@ function focus(s: Surge) {
 
 <template>
   <ChartCard title="声量突增" subtitle="近7日 vs 前28日趋势外推" :source="m?.source" :note="m?.note" :loading="loading" :error="error"
-    :empty="!!data && !data.length" empty-text="当前范围内未检测到声量突增" @retry="reload">
+    :has-data="!!data" :empty="!!data && !data.length" empty-text="当前范围内未检测到声量突增" @retry="reload">
     <ul class="surges">
       <li v-for="s in data" :key="`${s.country}-${s.province}-${s.pathogen}`" class="surge-row" @click="focus(s)">
         <span class="ic" aria-hidden="true">▲</span>

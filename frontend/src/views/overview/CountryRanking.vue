@@ -16,7 +16,7 @@ const breaks = computed(() => volumeBreaks(props.rows.map((r) => r.value)))
 
 <template>
   <ChartCard :title="mode === 'china' ? '省份声量排行' : '国家声量排行'" subtitle="TOP10" :source="source" :loading="loading"
-    :error="error" :empty="!top.length" @retry="emit('retry')">
+    :has-data="!!top.length" :error="error" :empty="!top.length" @retry="emit('retry')">
     <ol class="rank">
       <li v-for="(r, i) in top" :key="r.id" class="country-rank-row" :class="{ on: selected === r.id }" @click="emit('select', r.id)">
         <span class="n num">{{ i + 1 }}</span>
