@@ -46,7 +46,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="舆情多智能体研判平台", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
-    app.state.veracity_cache = QueryCache()
+    app.state.veracity_cache = QueryCache(engine=engine, namespace="veracity")
+    app.state.overview_warning_cache = QueryCache(engine=engine, namespace="overview-warning")
+    app.state.volume_warning_cache = QueryCache(engine=engine, namespace="volume-warning")
+    app.state.symptoms_cache = QueryCache(engine=engine, namespace="symptoms")
     app.state.publications = PublicationEvents(engine, settings)
     app.state.results = None if settings.offline else ResultSource(settings, engine=engine)
     app.state.volume = (DirectVolumeProvider(engine, app.state.results) if app.state.results is not None

@@ -3,6 +3,15 @@ from sqlalchemy import (Boolean, Column, Float, Index, Integer, MetaData, Primar
 
 metadata = MetaData()
 
+query_result_cache = Table(
+    "query_result_cache", metadata,
+    Column("namespace", String, primary_key=True),
+    Column("cache_key", String, primary_key=True),
+    Column("expires_at", Float, nullable=False),
+    Column("payload", Text, nullable=False),
+)
+
+
 pathogen = Table(
     "pathogen", metadata,
     Column("code", String, primary_key=True),

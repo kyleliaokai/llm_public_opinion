@@ -7,6 +7,7 @@ export interface PathogenOpt { code: string; name_zh: string; name_en: string | 
 export interface CountryOpt { iso3: string; name_zh: string; name_en: string | null; continent: string | null; lon: number | null; lat: number | null; volume: number }
 export interface ProvinceOpt { code: string; name_zh: string; short_name: string; volume: number }
 export interface Range { start: string; end: string }
+export interface FilterDictionaries { pathogens: PathogenOpt[]; countries: CountryOpt[]; provinces: ProvinceOpt[] }
 
 export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null; forecast_origin?: string | null; warning_periods?: Range[] }
 export interface WorldData { items: { iso3: string; name: string; value: number; surge: boolean }[]; max: number }

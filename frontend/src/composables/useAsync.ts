@@ -2,7 +2,17 @@ import { getCurrentScope, onScopeDispose, ref, watch, type Ref, type WatchSource
 import type { Envelope, Meta } from '@/api/types'
 import { usePublications, type PublicationOptions } from './usePublications'
 
-export function useAsync<T>(fetcher: () => Promise<Envelope<T>>, deps: WatchSource | WatchSource[], publications?: PublicationOptions) {
+interface AsyncOptions {
+  enabled?: () => boolean
+  debounceMs?: number
+}
+
+export function useAsync<T>(
+  fetcher: (signal: AbortSignal) => Promise<Envelope<T>>,
+  deps: WatchSource | WatchSource[],
+  publications?: PublicationOptions,
+  options: AsyncOptions = {},
+) {
   const data = ref<T | null>(null) as Ref<T | null>
   const meta = ref<Meta | null>(null)
   const loading = ref(false)
@@ -10,15 +20,28 @@ export function useAsync<T>(fetcher: () => Promise<Envelope<T>>, deps: WatchSour
   let seq = 0
   let disposed = false
   let refreshPending = false
+  let controller: AbortController | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const enabled = () => options.enabled?.() ?? true
+
+  function cancel() {
+    seq += 1
+    controller?.abort()
+    clearTimeout(timer)
+    timer = undefined
+    refreshPending = false
+    loading.value = false
+  }
 
   async function run() {
-    if (disposed) return
-    refreshPending = false
-    const id = ++seq
+    if (disposed || !enabled()) return
+    cancel()
+    controller = new AbortController()
+    const id = seq
     loading.value = true
     error.value = null
     try {
-      const res = await fetcher()
+      const res = await fetcher(controller.signal)
       if (id !== seq) return
       data.value = res.data
       meta.value = res.meta
@@ -28,27 +51,42 @@ export function useAsync<T>(fetcher: () => Promise<Envelope<T>>, deps: WatchSour
     } finally {
       if (id === seq) {
         loading.value = false
-        if (refreshPending && !disposed) void run()
+        if (refreshPending && !disposed) schedule()
       }
     }
   }
 
-  watch(deps as WatchSource[], () => {
+  function schedule() {
+    if (disposed || !enabled()) return
+    clearTimeout(timer)
+    if (options.debounceMs) {
+      loading.value = true
+      timer = setTimeout(() => { void run() }, options.debounceMs)
+    } else {
+      void run()
+    }
+  }
+
+  const sources = Array.isArray(deps) ? deps : [deps]
+  watch([...sources, enabled], () => {
+    cancel()
     data.value = null
     meta.value = null
-    void run()
+    error.value = null
+    schedule()
   }, { immediate: true, deep: true })
   if (getCurrentScope()) {
-    onScopeDispose(() => { disposed = true; seq += 1 })
+    onScopeDispose(() => { disposed = true; cancel() })
     if (publications) usePublications(publications, (reset) => {
       if (reset) {
+        cancel()
         data.value = null
         meta.value = null
-        void run()
+        schedule()
       } else if (loading.value) {
         refreshPending = true
       } else {
-        void run()
+        schedule()
       }
     })
   }

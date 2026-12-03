@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 
@@ -38,6 +40,19 @@ def as_of(request: Request):
         "daily_count_rows": int(rows) if rows else 0,
     }
     return envelope(data, source="real", as_of=cutoff)
+
+
+@router.get("/dictionaries")
+def dictionaries(request: Request):
+    engine = request.app.state.engine
+    fields = {
+        "pathogens": (list_pathogens(engine), ("code", "name_zh", "name_en", "category", "color", "sort")),
+        "countries": (list_countries(engine), ("iso3", "name_zh", "name_en", "continent", "lon", "lat")),
+        "provinces": (list_provinces(engine), ("code", "name_zh", "short_name")),
+    }
+    data = {key: [{**{field: row[field] for field in columns}, "volume": 0} for row in rows]
+            for key, (rows, columns) in fields.items()}
+    return envelope(data, source="real", as_of=date.today())
 
 
 @router.get("/pathogens")
