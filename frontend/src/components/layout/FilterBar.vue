@@ -35,7 +35,7 @@ const range = computed({
   get: () => [filters.start, filters.end] as [string, string],
   set: (v: [string, string] | null) => {
     if (v && v[0] && v[1]) filters.setCustom(v[0], v[1])
-    else if (meta.asOf) filters.setPreset('30d', meta.asOf)
+    else if (meta.asOf) filters.setPreset('90d', meta.asOf)
   },
 })
 const presets: { key: Exclude<Preset, 'custom'>; label: string }[] = [
@@ -75,7 +75,7 @@ const presets: { key: Exclude<Preset, 'custom'>; label: string }[] = [
     </template>
 
     <span class="sp"></span>
-    <span v-if="!showTime" class="fl">时间：全部历史完整周</span>
+    <span v-if="!showTime" class="fl">时间：最新可用数据（历史窗口在页面内选择）</span>
     <template v-if="showTime">
     <span class="fl">时间</span>
     <div class="presets">

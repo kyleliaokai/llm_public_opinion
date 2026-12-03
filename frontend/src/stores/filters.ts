@@ -17,7 +17,7 @@ export const useFiltersStore = defineStore('filters', {
     province: null as string | null,
     start: '',
     end: '',
-    preset: '30d' as Preset,
+    preset: '90d' as Preset,
     coverageStart: COVERAGE_START,
     ready: false,
   }),
@@ -49,8 +49,8 @@ export const useFiltersStore = defineStore('filters', {
       const end = str(q.end)
       const range = str(q.range)
       if (isIsoDate(start) && isIsoDate(end) && start <= end) this.setCustom(start, end)
-      else if (range === '90d' || range === '1y' || range === 'all') this.setPreset(range, asOf)
-      else this.setPreset('30d', asOf)
+      else if (range === '30d' || range === '90d' || range === '1y' || range === 'all') this.setPreset(range, asOf)
+      else this.setPreset('90d', asOf)
       this.ready = true
     },
     /** Remove codes the dictionaries no longer know (old shared links). Returns what was removed. */
@@ -76,7 +76,7 @@ export const useFiltersStore = defineStore('filters', {
       if (this.preset === 'custom') {
         q.start = this.start
         q.end = this.end
-      } else if (this.preset !== '30d') q.range = this.preset
+      } else if (this.preset !== '90d') q.range = this.preset
       return q
     },
     params(): Record<string, string | undefined> {
