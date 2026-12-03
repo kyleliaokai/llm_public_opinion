@@ -50,7 +50,7 @@ const option = computed((): EChartsOption => {
     },
     visualMap: { type: 'piecewise', show: false, seriesIndex: 0, pieces },
     geo: {
-      map: 'china-yq', nameProperty: 'adcode', roam: false, top: 8, bottom: 34, left: 8, right: 8,
+      map: 'china-yq', nameProperty: 'adcode', roam: false, layoutCenter: ['50%', '47%'], layoutSize: '90%',
       itemStyle: { areaColor: NO_DATA, borderColor: '#FFFFFF', borderWidth: 0.8 },
       emphasis: { label: { show: false }, itemStyle: { areaColor: undefined, borderColor: INK, borderWidth: 1.2 } },
       select: { disabled: true },
