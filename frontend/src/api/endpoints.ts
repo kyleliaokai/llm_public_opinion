@@ -7,7 +7,7 @@ export const getPathogens = (r: Range) => apiGet<PathogenOpt[]>('/api/meta/patho
 export const getCountries = (r: Range) => apiGet<CountryOpt[]>('/api/meta/countries', { ...r })
 export const getProvinces = (r: Range) => apiGet<ProvinceOpt[]>('/api/meta/provinces', { ...r })
 
-import type { ChinaData, Kpi, OpinionPage, Surge, TrendData, VeracitySamplePage, VeracitySummary, WarningRecord, WorldData } from './types'
+import type { ChinaData, Kpi, OpinionPage, Surge, TrendData, VeracitySamplePage, VeracitySummary, VolumeWarningData, WarningRecord, WorldData } from './types'
 import type { ResultPublications } from './types'
 import type { Params } from './client'
 
@@ -18,6 +18,7 @@ export const getTrend = (p: Params, signal?: AbortSignal) => apiGet<TrendData>('
 export const getSurges = (p: Params, signal?: AbortSignal) => apiGet<Surge[]>('/api/overview/surges', p, signal)
 export const getOpinions = (p: Params, signal?: AbortSignal) => apiGet<OpinionPage>('/api/opinions', p, signal)
 export const getWarnings = (p: Params) => apiGet<WarningRecord[]>('/api/warning', p)
+export const getVolumeWarnings = (p: Params) => apiGet<VolumeWarningData>('/api/warning/volume', p)
 export const getVeracitySummary = (p: Params, signal?: AbortSignal) => apiGet<VeracitySummary>('/api/veracity/summary', p, signal)
 export const getVeracitySamples = (p: Params, signal?: AbortSignal) => apiGet<VeracitySamplePage>('/api/veracity/samples', p, signal)
 export const getSymptoms = (p: Params, signal?: AbortSignal) => apiGet<SymptomData>('/api/veracity/symptoms', p, signal)

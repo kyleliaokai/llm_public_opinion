@@ -2,6 +2,26 @@ export type Source = 'real' | 'mock' | 'mixed'
 export interface Meta { source: Source; as_of: string; note: string | null }
 export interface Envelope<T> { data: T; meta: Meta }
 
+export type VolumeAlertLevel = 'normal' | 'watch' | 'alert' | 'insufficient'
+export interface VolumeWeekComparison { weekly_value?: number | null; previous_week_value?: number | null; weekly_change?: number | null; weekly_growth?: number | null; reason?: string }
+export interface VolumeForecastPoint extends VolumeWeekComparison { date: string; horizon: number; value: number; lower: number | null; upper: number | null; level?: VolumeAlertLevel }
+export interface VolumeBacktest { horizon: number; samples: number; mae: number | null; wape: number | null; error_radius: number | null }
+export interface VolumeKeyword { keyword: string; category: 'pathogen' | 'symptom' }
+export interface VolumeWarningItem extends VolumeWeekComparison {
+  keyword: string; category: 'pathogen' | 'symptom'; forecast_threshold: number | null; current: number | null; current_date: string | null; continuous_days: number
+  stale: boolean; lag_days: number | null; baseline: number | null; watch_threshold: number | null; alert_threshold: number | null
+  level: VolumeAlertLevel; reason: string; model: string | null
+  history: (VolumeWeekComparison & { date: string; value: number | null; partial: boolean; baseline: number | null; alert_threshold: number | null; level?: VolumeAlertLevel })[]
+  forecast: VolumeForecastPoint[]; backtest: VolumeBacktest[]
+}
+export interface VolumeWarningData {
+  run_id: string; generated_at: string; data_as_of: string | null; country: string | null; province: string | null
+  warning_window?: 'rolling_7_days'; threshold_unit?: 'count_per_7_days'
+  granularity: 'day'; horizon: number; model_version: string; rule_version: string
+  interval_label: string; alert_count: number; watch_count: number; items: VolumeWarningItem[]
+  query_start?: string; query_end?: string; keyword_options?: string[]; keyword_dictionary: VolumeKeyword[]; dictionary_version?: string
+}
+
 export interface AsOfInfo { as_of: string; coverage_start?: string | null; last_sync_at: string | null; last_sync_status: string | null; daily_count_rows: number }
 export interface PathogenOpt { code: string; name_zh: string; name_en: string | null; category: string; color: string | null; sort: number; volume: number }
 export interface CountryOpt { iso3: string; name_zh: string; name_en: string | null; continent: string | null; lon: number | null; lat: number | null; volume: number }
@@ -9,7 +29,7 @@ export interface ProvinceOpt { code: string; name_zh: string; short_name: string
 export interface Range { start: string; end: string }
 export interface FilterDictionaries { pathogens: PathogenOpt[]; countries: CountryOpt[]; provinces: ProvinceOpt[] }
 
-export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null; forecast_origin?: string | null; warning_periods?: Range[] }
+export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null }
 export interface WorldData { items: { iso3: string; name: string; value: number; surge: boolean }[]; max: number }
 export interface ChinaData { items: { code: string; name: string; value: number; surge: boolean }[]; max: number }
 export interface TrendSeries { pathogen: string; name: string; color: string | null; values: number[] }

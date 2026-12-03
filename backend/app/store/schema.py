@@ -116,6 +116,35 @@ daily_count = Table(
     Index("ix_daily_count_pathogen", "pathogen_code"),
     Index("ix_daily_count_region", "country_iso3", "province_code"),
 )
+volume_warning_run = Table(
+    "volume_warning_run", metadata,
+    Column("id", String, primary_key=True),
+    Column("created_at", String, nullable=False),
+    Column("data_as_of", String),
+    Column("model_version", String, nullable=False),
+    Column("rule_version", String, nullable=False),
+    Column("payload", Text, nullable=False),
+)
+volume_warning_forecast = Table(
+    "volume_warning_forecast", metadata,
+    Column("run_id", String, primary_key=True),
+    Column("keyword", String, primary_key=True),
+    Column("target_date", String, primary_key=True),
+    Column("origin_date", String, nullable=False),
+    Column("predicted_count", Integer, nullable=False),
+    Column("lower_count", Integer), Column("upper_count", Integer),
+    Column("model", String, nullable=False),
+)
+volume_warning_alert = Table(
+    "volume_warning_alert", metadata,
+    Column("run_id", String, primary_key=True),
+    Column("keyword", String, primary_key=True),
+    Column("stat_date", String, nullable=False),
+    Column("level", String, nullable=False),
+    Column("actual_count", Integer, nullable=False),
+    Column("baseline", Float), Column("watch_threshold", Integer), Column("alert_threshold", Integer),
+    Column("reason", Text, nullable=False),
+)
 flu_warning = Table(
     "flu_warning", metadata,
     Column("id", Integer, primary_key=True),

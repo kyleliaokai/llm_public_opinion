@@ -1,0 +1,488 @@
+{
+  "source": "症状和病原以及药物关键字.xlsx",
+  "sheet": "病原症状关键词",
+  "column": "中文关键词",
+  "source_rows": 121,
+  "entries": [
+    {
+      "keyword": "流感",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "H1N1",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "H3N2",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "H5N1",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "H7N9",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "新型冠状病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "新冠",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "SARS-CoV-2",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "Delta",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "Omicron",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "呼吸道合胞病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "呼吸道合胞",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "拉沙热病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "SARS",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "MERS",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "冠状",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "埃博拉",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "马尔堡病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "黄热",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "登革热",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "寨卡",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "内罗毕病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "汉坦病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "辛诺明病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "倪帕病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "大别山病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "柯萨奇病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "肠道病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "轮状病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "诺如",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "脑炎",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "西尼罗病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "狂犬病",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "腺病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "埃可病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "裂谷热病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "副黏病毒属",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "萨比亚病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "出血热",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "托戈托病毒属",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "猴痘",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "人类免疫缺陷病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "艾滋",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "基孔肯雅",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "鼠疫耶尔森菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "霍乱弧菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "志贺氏菌属",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "沙门氏菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "非伤寒型沙门氏菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "伤寒沙门氏菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "肺炎",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "肺炎克雷伯菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "结核分枝杆菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "李斯特菌属",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "军团菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "水痘",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "人偏肺病毒",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "腮腺炎",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "麻疹",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "百日咳",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "百日咳博德特菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "化脓性链球菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "金黄色葡萄球菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "流感嗜血杆菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "肺孢子虫",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "曲霉属",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "隐球菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "组织胞浆菌",
+      "category": "pathogen"
+    },
+    {
+      "keyword": "鼻塞",
+      "category": "symptom"
+    },
+    {
+      "keyword": "流鼻涕",
+      "category": "symptom"
+    },
+    {
+      "keyword": "打喷嚏",
+      "category": "symptom"
+    },
+    {
+      "keyword": "低烧",
+      "category": "symptom"
+    },
+    {
+      "keyword": "发热",
+      "category": "symptom"
+    },
+    {
+      "keyword": "发烧",
+      "category": "symptom"
+    },
+    {
+      "keyword": "高烧",
+      "category": "symptom"
+    },
+    {
+      "keyword": "乏力",
+      "category": "symptom"
+    },
+    {
+      "keyword": "四肢无力",
+      "category": "symptom"
+    },
+    {
+      "keyword": "浑身无力",
+      "category": "symptom"
+    },
+    {
+      "keyword": "虚弱",
+      "category": "symptom"
+    },
+    {
+      "keyword": "容易累",
+      "category": "symptom"
+    },
+    {
+      "keyword": "干咳",
+      "category": "symptom"
+    },
+    {
+      "keyword": "咳嗽",
+      "category": "symptom"
+    },
+    {
+      "keyword": "咳痰",
+      "category": "symptom"
+    },
+    {
+      "keyword": "痰多",
+      "category": "symptom"
+    },
+    {
+      "keyword": "呼吸困难",
+      "category": "symptom"
+    },
+    {
+      "keyword": "呼吸急促",
+      "category": "symptom"
+    },
+    {
+      "keyword": "胸闷",
+      "category": "symptom"
+    },
+    {
+      "keyword": "嗓子痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "喉咙痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "咽喉痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "咽痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "嗓子痒",
+      "category": "symptom"
+    },
+    {
+      "keyword": "喉咙痒",
+      "category": "symptom"
+    },
+    {
+      "keyword": "嗓子干",
+      "category": "symptom"
+    },
+    {
+      "keyword": "喉咙干",
+      "category": "symptom"
+    },
+    {
+      "keyword": "咽干",
+      "category": "symptom"
+    },
+    {
+      "keyword": "嗓子发炎",
+      "category": "symptom"
+    },
+    {
+      "keyword": "喉咙发炎",
+      "category": "symptom"
+    },
+    {
+      "keyword": "嗓子哑",
+      "category": "symptom"
+    },
+    {
+      "keyword": "喉咙哑",
+      "category": "symptom"
+    },
+    {
+      "keyword": "吞咽痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "食欲不振",
+      "category": "symptom"
+    },
+    {
+      "keyword": "全身酸痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "肌肉酸痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "骨头痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "头痛",
+      "category": "symptom"
+    },
+    {
+      "keyword": "头晕",
+      "category": "symptom"
+    },
+    {
+      "keyword": "头昏沉",
+      "category": "symptom"
+    },
+    {
+      "keyword": "头昏",
+      "category": "symptom"
+    },
+    {
+      "keyword": "脑涨",
+      "category": "symptom"
+    },
+    {
+      "keyword": "畏寒",
+      "category": "symptom"
+    },
+    {
+      "keyword": "怕冷",
+      "category": "symptom"
+    },
+    {
+      "keyword": "发冷",
+      "category": "symptom"
+    },
+    {
+      "keyword": "嗜睡",
+      "category": "symptom"
+    },
+    {
+      "keyword": "精神差",
+      "category": "symptom"
+    },
+    {
+      "keyword": "腹泻",
+      "category": "symptom"
+    },
+    {
+      "keyword": "体温上升",
+      "category": "symptom"
+    },
+    {
+      "keyword": "高热",
+      "category": "symptom"
+    },
+    {
+      "keyword": "失去味觉",
+      "category": "symptom"
+    },
+    {
+      "keyword": "味觉丧失",
+      "category": "symptom"
+    }
+  ]
+}
