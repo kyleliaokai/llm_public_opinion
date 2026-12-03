@@ -13,13 +13,13 @@ const meta = useMetaStore()
 let requestId = 0
 const cursor = ref<string | null>(null)
 watch(() => filters.params(), () => { cursor.value = null; requestId += 1 }, { deep: true, flush: 'sync' })
-async function loadOpinions() {
+async function loadOpinions(signal: AbortSignal) {
   const request = ++requestId
   const params = { ...filters.params(), size: 20 }
-  return loadCursorPage((next) => getOpinions({ ...params, cursor: next }), cursor.value,
-    () => request === requestId, '新闻')
+  return loadCursorPage((next) => getOpinions({ ...params, cursor: next }, signal), cursor.value,
+    () => request === requestId && !signal.aborted, '新闻')
 }
-const { data, meta: m, loading, error, reload } = useAsync(loadOpinions, () => [filters.params(), cursor.value])
+const { data, meta: m, loading, error, reload } = useAsync(loadOpinions, () => [filters.params(), cursor.value], undefined, { debounceMs: 150 })
 
 function refresh() {
   if (cursor.value) cursor.value = null

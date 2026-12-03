@@ -12,16 +12,20 @@ import OpinionFeed from './OpinionFeed.vue'
 import PathogenDonut from './PathogenDonut.vue'
 import SurgeList from './SurgeList.vue'
 import VolumeTrend from './VolumeTrend.vue'
+import { provideOverviewTrend } from './useOverviewTrend'
 
 const filters = useFiltersStore()
+provideOverviewTrend()
 const isChina = computed(() => filters.country === 'CHN')
 
 // The map and the ranking ignore the selected region: they always show the full layer (world or China).
-const mapParams = () => ({ ...filters.params(), country: undefined, province: undefined })
-const world = useAsync(() => getWorld(mapParams()), () => [mapParams(), isChina.value],
-  { datasets: ['daily_count'], enabled: () => !isChina.value })
-const china = useAsync(() => getChina(mapParams()), () => [mapParams(), isChina.value],
-  { datasets: ['daily_count'], enabled: () => isChina.value })
+const mapParams = () => ({ start: filters.start, end: filters.end, pathogens: filters.pathogens.join(',') || undefined })
+const world = useAsync((signal) => getWorld(mapParams(), signal), () => JSON.stringify(mapParams()),
+  { datasets: ['daily_count'], enabled: () => !isChina.value },
+  { enabled: () => !isChina.value, debounceMs: 150 })
+const china = useAsync((signal) => getChina(mapParams(), signal), () => JSON.stringify(mapParams()),
+  { datasets: ['daily_count'], enabled: () => isChina.value },
+  { enabled: () => isChina.value, debounceMs: 150 })
 
 const layer = computed(() => (isChina.value ? china : world))
 const rows = computed(() => isChina.value

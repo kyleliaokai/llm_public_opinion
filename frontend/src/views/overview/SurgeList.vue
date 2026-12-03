@@ -7,7 +7,8 @@ import { useFiltersStore } from '@/stores/filters'
 import { formatPct } from '@/utils/format'
 
 const filters = useFiltersStore()
-const { data, meta: m, loading, error, reload } = useAsync(() => getSurges(filters.params()), () => filters.params(), { datasets: ['daily_count'] })
+const { data, meta: m, loading, error, reload } = useAsync((signal) => getSurges(filters.params(), signal), () => filters.params(),
+  { datasets: ['daily_count'] }, { debounceMs: 150 })
 
 function focus(s: Surge) {
   if (s.province) filters.setProvince(s.province)

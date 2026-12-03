@@ -1,18 +1,15 @@
 <script setup lang="ts">
 import type { EChartsOption } from 'echarts'
 import { computed } from 'vue'
-import { getTrend } from '@/api/endpoints'
+import { useOverviewTrend } from './useOverviewTrend'
 import EChart from '@/components/charts/EChart.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
-import { useAsync } from '@/composables/useAsync'
-import { useFiltersStore } from '@/stores/filters'
 import { useMetaStore } from '@/stores/meta'
 import { foldSeries } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 
-const filters = useFiltersStore()
 const meta = useMetaStore()
-const { data, meta: m, loading, error, reload } = useAsync(() => getTrend(filters.params()), () => filters.params(), { datasets: ['daily_count'] })
+const { data, meta: m, loading, error, reload } = useOverviewTrend()
 
 const slices = computed(() => {
   if (!data.value) return []

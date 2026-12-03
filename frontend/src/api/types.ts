@@ -29,7 +29,8 @@ export interface ProvinceOpt { code: string; name_zh: string; short_name: string
 export interface Range { start: string; end: string }
 export interface FilterDictionaries { pathogens: PathogenOpt[]; countries: CountryOpt[]; provinces: ProvinceOpt[] }
 
-export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null }
+export interface OverviewWarning { keyword: string; date: string; country: string | null; country_name: string; province: string | null; province_name: string | null }
+export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null; warnings?: OverviewWarning[] }
 export interface WorldData { items: { iso3: string; name: string; value: number; surge: boolean }[]; max: number }
 export interface ChinaData { items: { code: string; name: string; value: number; surge: boolean }[]; max: number }
 export interface TrendSeries { pathogen: string; name: string; color: string | null; values: number[] }

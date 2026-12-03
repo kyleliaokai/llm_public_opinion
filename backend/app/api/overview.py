@@ -8,7 +8,7 @@ from app.core.envelope import envelope
 from app.core.filters import FilterContext, Filters, parse_filters
 from app.dicts.repo import list_countries, list_pathogens, list_provinces
 from app.providers.volume import COVERAGE_START, VolumeProvider
-from app.providers.warning import alarm_history, alarm_label, current_warning_batch
+from app.providers.volume_warning import forecast_warning
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
 
@@ -58,12 +58,18 @@ def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
     current, prior, *sparks = v.summaries(f, [(f.start, f.end), (previous.start, previous.end), *buckets])
     vol, vol_prev = current["volume"], prior["volume"]
     place = pnames.get(f.province) or cnames.get(f.country) if f.country else None
-    batch = current_warning_batch(request.app.state.engine, request.app.state.results)
-    alarms = [row for row in batch if row["is_alarm"] == 1]
-    forecast_origin = str(batch[0]["forecast_origin_date"])[:10] if batch else None
-    warning_periods = sorted({(str(row["start_date"])[:10], str(row["end_date"])[:10])
-                              for row in alarms if row.get("start_date") and row.get("end_date")})
-    hist = alarm_history(request.app.state.engine, SPARK_POINTS, request.app.state.results)
+    warnings = forecast_warning(request.app.state.engine, request.app.state.results, f,
+                                cache=getattr(request.app.state, "overview_warning_cache", None))
+    forecast_end = (f.end + timedelta(days=7)).isoformat()
+    alarms = []
+    for item in warnings["items"]:
+        alert_dates = [point["date"] for point in item["forecast"]
+                       if point["level"] == "alert" and f.end.isoformat() < point["date"] <= forecast_end]
+        if alert_dates:
+            alarms.append({"keyword": item["keyword"], "date": min(alert_dates),
+                           "country": f.country, "country_name": cnames.get(f.country) if f.country else "全球",
+                           "province": f.province, "province_name": pnames.get(f.province) if f.province else None})
+    alarms.sort(key=lambda item: (item["date"], item["keyword"]))
     countries_now = current["countries"]
     pathogens_now = current["pathogens"]
 
@@ -79,10 +85,9 @@ def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
          "change": pathogens_now - prior["pathogens"], "change_kind": "abs",
          "spark": [item["pathogens"] for item in sparks],
          "source": v.source, "note": None},
-        {"key": "alarms", "label": "预警事件", "value": len(alarms), "unit": "起",
-         "change": (hist[-1] - hist[-2]) if len(hist) >= 2 else None, "change_kind": "abs",
-         "spark": hist, "source": "real", "note": alarm_label(alarms), "forecast_origin": forecast_origin,
-         "warning_periods": [{"start": start, "end": end} for start, end in warning_periods]},
+        {"key": "alarms", "label": "预警", "value": len(alarms), "unit": "项",
+         "change": None, "change_kind": "abs",
+         "spark": [], "source": "real", "note": None, "warnings": alarms},
     ]
     return envelope(data, source="real" if v.source == "real" else "mixed", as_of=ctx.as_of, note=ctx.note)
 

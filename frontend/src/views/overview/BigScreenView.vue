@@ -15,9 +15,11 @@ import OpinionFeed from './OpinionFeed.vue'
 import PathogenDonut from './PathogenDonut.vue'
 import SurgeList from './SurgeList.vue'
 import VolumeTrend from './VolumeTrend.vue'
+import { provideOverviewTrend } from './useOverviewTrend'
 
 const router = useRouter()
 const filters = useFiltersStore()
+provideOverviewTrend()
 const meta = useMetaStore()
 const scale = ref(1)
 const now = ref(new Date())
@@ -25,8 +27,9 @@ const rotating = ref(true)
 let clock = 0
 let rot = 0
 
-const mapParams = () => ({ ...filters.params(), country: undefined, province: undefined })
-const world = useAsync(() => getWorld(mapParams()), () => mapParams(), { datasets: ['daily_count'] })
+const mapParams = () => ({ start: filters.start, end: filters.end, pathogens: filters.pathogens.join(',') || undefined })
+const world = useAsync((signal) => getWorld(mapParams(), signal), () => JSON.stringify(mapParams()),
+  { datasets: ['daily_count'] }, { debounceMs: 150 })
 const top = computed(() => (world.data.value?.items ?? []).slice(0, 8))
 const breaks = computed(() => volumeBreaks((world.data.value?.items ?? []).map((i) => i.value)))
 const loop = computed(() => [[], ...meta.pathogens.filter((p) => p.color).slice(0, 5).map((p) => [p.code])])
