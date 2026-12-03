@@ -1,7 +1,8 @@
 from sqlalchemy import Engine, case, func, select
 
 from app.core.filters import Filters
-from app.store.schema import daily_count, province, result_day_state
+from app.providers.cache import QueryCache
+from app.store.schema import daily_count, province, result_day_state, result_version
 from app.sync.source import MySQLSource
 
 SYMPTOMS = (
@@ -14,7 +15,26 @@ SYMPTOMS = (
 )
 
 
-def query_symptoms(engine: Engine, f: Filters, source: MySQLSource, results=None) -> dict:
+def query_symptoms(engine: Engine, f: Filters, source: MySQLSource, results=None,
+                   cache: QueryCache | None = None) -> dict:
+    def load():
+        return _query_symptoms(engine, f, source, results)
+
+    if cache is None or results is None or getattr(results, "_engine", None) is None or f.pathogens:
+        return load()
+    identity = results.ingest_identity()
+    with engine.connect() as conn:
+        version = conn.execute(select(result_version.c.revision, result_version.c.published_at).where(
+            result_version.c.dataset == "daily_count", result_version.c.identity == identity)).first()
+        provinces = tuple(conn.execute(select(province.c.code, province.c.name_zh).order_by(province.c.code)).all())
+    if version is None:
+        return load()
+    key = ("symptoms-v1", identity, source.ingest_identity(), tuple(version),
+           results._settings.result_structured_enabled, f, provinces, SYMPTOMS)
+    return cache.get(key, load)
+
+
+def _query_symptoms(engine: Engine, f: Filters, source: MySQLSource, results=None) -> dict:
     expected = (f.end - f.start).days + 1
     result = {"symptoms": list(SYMPTOMS), "provinces": [], "cells": [], "completed_days": 0,
               "expected_days": expected, "available_cells": 0, "missing_cells": 0, "invalid_cells": 0,

@@ -27,7 +27,7 @@ def summary(request: Request, ctx: FilterContext = Depends(parse_filters)):
 @router.get("/symptoms")
 def symptoms(request: Request, ctx: FilterContext = Depends(parse_filters)):
     data = query_symptoms(request.app.state.engine, ctx.filters, MySQLSource(request.app.state.settings),
-                          request.app.state.results)
+                          request.app.state.results, request.app.state.symptoms_cache)
     return envelope(data, source="real", as_of=ctx.as_of, note=ctx.note)
 
 

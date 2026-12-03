@@ -5,7 +5,7 @@ import math
 from dataclasses import asdict
 from datetime import date
 
-from sqlalchemy import Engine, func, literal, or_, select, union_all
+from sqlalchemy import Engine, func, or_, select
 
 from app.core.filters import Filters
 from app.dicts.repo import load_normalizer
@@ -28,7 +28,7 @@ def query_veracity(engine: Engine, f: Filters, source: VeracitySource, cache=Non
     fingerprint = veracity_fingerprint(engine, source)
     if cache is None:
         return _summary(engine, f, fingerprint)
-    key = (fingerprint, meta_get(engine, "veracity_revision"), f.start, f.end,
+    key = ("stream-top7-v1", fingerprint, meta_get(engine, "veracity_revision"), f.start, f.end,
            f.country, f.province, f.pathogens)
     return cache.get(key, lambda: _summary(engine, f, fingerprint))
 
@@ -47,33 +47,40 @@ def _summary(engine: Engine, f: Filters, fingerprint: str) -> dict:
     if f.pathogens:
         codes = func.json_each(veracity_daily.c.pathogens).table_valued("value")
         conditions.append(select(codes.c.value).where(codes.c.value.in_(f.pathogens)).exists())
-    total, daily, platforms, pathogens = _counts(), {}, {}, {}
-    selected = select(veracity_daily.c.stat_date, veracity_daily.c.source, veracity_daily.c.pathogens,
-                      veracity_daily.c.label, veracity_daily.c.sample_count).where(*conditions).cte("selected")
-    queries = []
-    for kind, column in (("daily", selected.c.stat_date), ("platform", selected.c.source),
-                         ("pathogen", selected.c.pathogens)):
-        queries.append(select(literal(kind).label("kind"), column.label("name"), selected.c.label,
-                              func.sum(selected.c.sample_count).label("amount")).group_by(column, selected.c.label))
+    total, daily, platforms, pathogen_groups, pathogens = _counts(), {}, {}, {}, {}
+    query = select(veracity_daily.c.stat_date, veracity_daily.c.source, veracity_daily.c.pathogens,
+                   veracity_daily.c.label, veracity_daily.c.sample_count).where(*conditions)
     with engine.connect() as conn:
         conn.exec_driver_sql("BEGIN")
         completed = sorted(conn.execute(dates).scalars())
         names = dict(conn.execute(select(pathogen.c.code, pathogen.c.name_zh)).all())
         for day in completed:
             daily[day] = {"date": day, **_counts()}
-        rows = conn.execute(union_all(*queries)).yield_per(1000)
-        for row in rows:
-            label = LABELS.get(row.label, "unknown")
-            if row.kind == "daily":
-                groups = [total, daily[row.name]]
-            elif row.kind == "platform":
-                groups = [platforms.setdefault(row.name or "未知来源", _counts())]
-            else:
-                groups = [pathogens.setdefault(code, _counts()) for code in json.loads(row.name)
-                          if not f.pathogens or code in f.pathogens]
-            for group in groups:
-                group["total"] += row.amount
-                group[label] += row.amount
+        for day, platform, codes, raw_label, amount in conn.execute(query).yield_per(1000):
+            label = LABELS.get(raw_label, "unknown")
+            platform_counts = platforms.get(platform)
+            if platform_counts is None:
+                platform_counts = platforms[platform] = _counts()
+            pathogen_counts = pathogen_groups.get(codes)
+            if pathogen_counts is None:
+                pathogen_counts = pathogen_groups[codes] = _counts()
+            for group in (total, daily[day], platform_counts, pathogen_counts):
+                group["total"] += amount
+                group[label] += amount
+    has_unknown = None in platforms or "" in platforms
+    unknown = platforms.pop(None, _counts())
+    empty = platforms.pop("", _counts())
+    if has_unknown:
+        target = platforms.setdefault("未知来源", _counts())
+        for key in target:
+            target[key] += unknown[key] + empty[key]
+    for codes, counts in pathogen_groups.items():
+        for code in json.loads(codes):
+            if f.pathogens and code not in f.pathogens:
+                continue
+            target = pathogens.setdefault(code, _counts())
+            for key in target:
+                target[key] += counts[key]
     def ranks(groups, titles):
         items = [{"name": titles.get(key, key), **value,
                   "rate": value["false"] / value["total"] if value["total"] else 0}
@@ -81,7 +88,7 @@ def _summary(engine: Engine, f: Filters, fingerprint: str) -> dict:
         return sorted(items, key=lambda item: (-item["rate"], item["name"]))
 
     expected = (f.end - f.start).days + 1
-    return {"sum": total, "daily": list(daily.values()), "platforms": ranks(platforms, {}),
+    return {"sum": total, "daily": list(daily.values()), "platforms": ranks(platforms, {})[:7],
             "pathogens": ranks(pathogens, names), "completed_days": len(completed),
             "expected_days": expected, "complete": len(completed) == expected}
 

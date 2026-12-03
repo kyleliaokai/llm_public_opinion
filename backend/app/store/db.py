@@ -7,7 +7,7 @@ from sqlalchemy import Engine, create_engine, event, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import OperationalError
 
-from app.store.schema import meta_kv, metadata
+from app.store.schema import meta_kv, metadata, veracity_summary_index
 
 
 def make_engine(path: str) -> Engine:
@@ -47,6 +47,7 @@ def write_transaction(engine: Engine):
 
 def init_schema(engine: Engine) -> None:
     metadata.create_all(engine)
+    veracity_summary_index.create(engine, checkfirst=True)
 
 
 def meta_get(engine: Engine, key: str) -> str | None:

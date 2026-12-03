@@ -19,8 +19,10 @@ const router = useRouter()
 const filters = useFiltersStore()
 const tab = ref<'veracity' | 'clues'>('veracity')
 
-const stats = useAsync(() => getVeracitySummary(filters.params()), () => filters.params(),
-  { datasets: ['veracity'], enabled: () => tab.value === 'veracity' })
+const veracityEnabled = () => tab.value === 'veracity'
+const cluesEnabled = () => tab.value === 'clues'
+const stats = useAsync((signal) => getVeracitySummary(filters.params(), signal), () => filters.params(),
+  { datasets: ['veracity'], enabled: veracityEnabled }, { enabled: veracityEnabled, debounceMs: 150 })
 const emptySummary: VeracitySummary = {
   sum: { total: 0, true: 0, false: 0, uncertain: 0, unknown: 0 }, daily: [], platforms: [], pathogens: [],
   completed_days: 0, expected_days: 0, complete: false,
@@ -54,13 +56,14 @@ const cursors = ref<(string | null)[]>([null])
 let sampleRequest = 0
 watch(() => [filters.params(), labelFilter.value], () => { cursors.value = [null]; sampleRequest += 1 }, { deep: true, flush: 'sync' })
 onBeforeUnmount(() => { sampleRequest += 1 })
-async function loadSamples() {
+async function loadSamples(signal: AbortSignal) {
   const request = ++sampleRequest
   const params = { ...filters.params(), label: labelFilter.value, size: 20 }
-  return loadCursorPage((cursor) => getVeracitySamples({ ...params, cursor }), cursors.value[cursors.value.length - 1] ?? null,
-    () => request === sampleRequest, '样本')
+  return loadCursorPage((cursor) => getVeracitySamples({ ...params, cursor }, signal), cursors.value[cursors.value.length - 1] ?? null,
+    () => request === sampleRequest && !signal.aborted, '样本')
 }
-const samples = useAsync(loadSamples, () => [filters.params(), labelFilter.value, cursors.value])
+const samples = useAsync(loadSamples, () => [filters.params(), labelFilter.value, cursors.value],
+  undefined, { enabled: veracityEnabled, debounceMs: 150 })
 const shownSamples = computed(() => samples.data.value?.items ?? [])
 function nextPage() {
   const cursor = samples.data.value?.next_cursor
@@ -73,9 +76,8 @@ function previousPage() {
 /* ---------- 线索发现 ---------- */
 const emptySymptoms: SymptomData = { symptoms: [], provinces: [], cells: [], completed_days: 0,
   expected_days: 0, available_cells: 0, missing_cells: 0, invalid_cells: 0, reason: null }
-const symptoms = useAsync(async () => tab.value === 'clues' ? getSymptoms(filters.params())
-  : { data: emptySymptoms, meta: { source: 'real' as const, as_of: filters.end, note: null } },
-() => [tab.value, filters.params()], { datasets: ['daily_count'], enabled: () => tab.value === 'clues' })
+const symptoms = useAsync((signal) => getSymptoms(filters.params(), signal), () => filters.params(),
+  { datasets: ['daily_count'], enabled: cluesEnabled }, { enabled: cluesEnabled, debounceMs: 150 })
 const symptomData = computed(() => symptoms.data.value ?? emptySymptoms)
 const heatOption = computed<EChartsOption>(() => {
   const current = symptomData.value

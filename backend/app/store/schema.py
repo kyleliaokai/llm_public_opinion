@@ -294,6 +294,8 @@ veracity_daily = Table(
     PrimaryKeyConstraint("stat_date", "group_key"),
     Index("ix_veracity_region_date", "country_iso3", "province_code", "stat_date"),
 )
+veracity_summary_index = Index("ix_veracity_summary_date", veracity_daily.c.stat_date, veracity_daily.c.source,
+                               veracity_daily.c.pathogens, veracity_daily.c.label, veracity_daily.c.sample_count)
 veracity_day_state = Table(
     "veracity_day_state", metadata,
     Column("stat_date", String, primary_key=True),
