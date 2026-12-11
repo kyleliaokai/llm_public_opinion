@@ -1,9 +1,25 @@
 """把 Dify 原始流式事件整理成前端事件，并生成待持久化的执行轨迹。"""
 from datetime import datetime, timezone
 
-from app.dify.sanitize import clean_outputs, extract_file_links, map_files, rewrite_file_links
+from app.dify.sanitize import clean_outputs, extract_file_links, map_files, redact_text, rewrite_file_links
 
 _META_KEYS = ("conversation_id", "message_id", "task_id", "workflow_run_id")
+_NODE_STATUSES = ("running", "succeeded", "failed", "stopped")
+
+
+def _node_status(raw: str) -> str:
+    # Dify 还会给出 exception 等状态；规格之外的一律按失败处理
+    return raw if raw in _NODE_STATUSES else "failed"
+
+
+def _workflow_status(raw: str) -> str:
+    if raw in ("succeeded", "partial-succeeded"):
+        return "succeeded"
+    return "stopped" if raw == "stopped" else "failed"
+
+
+def _clean_error(error) -> str | None:
+    return redact_text(str(error)) if error else None
 
 
 class RunState:
@@ -79,12 +95,12 @@ class RunState:
                 usage = raw_out.get("usage")
                 progress = raw_out.get("progress")
                 node.update(
-                    status=data.get("status") or "succeeded",
+                    status=_node_status(data.get("status") or "succeeded"),
                     elapsed_s=data.get("elapsed_time"),
                     progress=progress if isinstance(progress, str) else None,
                     tokens=usage.get("total_tokens") if isinstance(usage, dict) else None,
                     outputs=clean_outputs(raw_out, self.origin, cid, mid),
-                    error=data.get("error"),
+                    error=_clean_error(data.get("error")),
                 )
                 out.append(self._node_event(node))
         elif kind in ("message", "message_replace"):
@@ -106,8 +122,8 @@ class RunState:
                 if fid and f.get("url"):
                     self.signed_urls[fid] = (f["url"], f.get("filename") or "")
         elif kind == "workflow_finished":
-            self.status = data.get("status") or "succeeded"
-            self.error = data.get("error") or None
+            self.status = _workflow_status(data.get("status") or "succeeded")
+            self.error = _clean_error(data.get("error"))
             self.elapsed_s = data.get("elapsed_time")
             self.total_tokens = data.get("total_tokens") or self.total_tokens
             if self.status != "succeeded":
@@ -115,7 +131,7 @@ class RunState:
             out.append(self._end(map_files(self.files, cid, mid)))
             self.done = True
         elif kind == "error":
-            out += self.fail(raw.get("message") or "Dify 返回错误")
+            out += self.fail(_clean_error(raw.get("message")) or "Dify 返回错误")
         return out
 
     def fail(self, message: str) -> list[tuple[str, dict]]:

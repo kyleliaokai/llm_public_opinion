@@ -65,3 +65,56 @@ def test_fail_before_meta_and_after_done():
     assert out[0] == ("error", {"message": "连接失败"})
     assert out[1][0] == "end" and out[1][1]["conversation_id"] is None and out[1][1]["message_id"] is None
     assert st.fail("again") == [] and st.status == "failed"
+
+
+def _started(evs, run_id):
+    data = {"id": run_id, "node_id": run_id, "title": run_id, "node_type": "http-request", "index": 2}
+    return {**evs[0], "event": "node_started", "data": data}
+
+
+def _finished(evs, run_id, **data):
+    return {**evs[0], "event": "node_finished", "data": {"id": run_id, "outputs": {}, "elapsed_time": 0.5, **data}}
+
+
+def _workflow_finished(evs, status, error=None):
+    data = {"status": status, "error": error, "elapsed_time": 1.0, "total_tokens": 0}
+    return {**evs[0], "event": "workflow_finished", "data": data}
+
+
+def test_partial_succeeded_workflow_counts_as_succeeded():
+    st = RunState(ORIGIN, "q"); evs = load_events("chat_ok.sse")
+    st.feed(evs[0])
+    out = st.feed(_workflow_finished(evs, "partial-succeeded"))
+    assert out[-1][1]["status"] == "succeeded" and st.trace_record()["status"] == "succeeded"
+
+
+def test_unknown_workflow_status_counts_as_failed():
+    st = RunState(ORIGIN, "q"); evs = load_events("chat_ok.sse")
+    st.feed(evs[0]); st.feed(_started(evs, "n1"))
+    out = st.feed(_workflow_finished(evs, "weird"))
+    assert out[-1][1]["status"] == "failed" and st.trace_record()["status"] == "failed"
+    assert st.nodes[0]["status"] == "failed"
+
+
+def test_node_exception_and_unknown_statuses_become_failed_keeping_error():
+    st = RunState(ORIGIN, "q"); evs = load_events("chat_ok.sse")
+    st.feed(evs[0])
+    for i, status in enumerate(["exception", "weird", "stopped", "succeeded", "failed"]):
+        st.feed(_started(evs, f"n{i}"))
+        st.feed(_finished(evs, f"n{i}", status=status, error=f"错误{i}"))
+    assert [n["status"] for n in st.nodes] == ["failed", "failed", "stopped", "succeeded", "failed"]
+    assert st.nodes[0]["error"] == "错误0" and st.trace_record()["nodes"][0]["status"] == "failed"
+
+
+def test_node_workflow_and_dify_errors_are_redacted():
+    st = RunState(ORIGIN, "q"); evs = load_events("chat_ok.sse")
+    st.feed(evs[0]); st.feed(_started(evs, "n1"))
+    out = st.feed(_finished(evs, "n1", status="exception", error="HTTP 401\nX-API-Key: fake-key-for-test\nAuthorization: Bearer abc"))
+    assert out[-1][1]["error"] == "HTTP 401\nX-API-Key: ***\nAuthorization: ***"
+    assert st.trace_record()["nodes"][0]["error"] == "HTTP 401\nX-API-Key: ***\nAuthorization: ***"
+    out = st.feed(_workflow_finished(evs, "failed", error="请求头\nX-API-Key: fake-key-for-test"))
+    assert out[-1][1]["error"] == "请求头\nX-API-Key: ***"
+
+    st = RunState(ORIGIN, "q")
+    out = st.feed({**evs[0], "event": "error", "message": "上游拒绝 Bearer abc.def"})
+    assert ("error", {"message": "上游拒绝 Bearer ***"}) in out and out[-1][1]["error"] == "上游拒绝 Bearer ***"

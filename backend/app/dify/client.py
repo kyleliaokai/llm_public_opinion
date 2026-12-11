@@ -6,6 +6,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
+# 普通请求按秒计；流式回答与文件下载只放宽读超时
+REQUEST_TIMEOUT = httpx.Timeout(15.0)
+STREAM_TIMEOUT = httpx.Timeout(15.0, read=300.0)
+FILE_TIMEOUT = httpx.Timeout(15.0, read=60.0)
+
 
 class DifyError(Exception):
     def __init__(self, status: int, message: str):
@@ -37,9 +42,7 @@ class DifyClient:
         parts = urlsplit(self.base_url)
         self.origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
         # Authorization 只按请求附带，避免泄漏到绝对地址的文件下载
-        self._client = httpx.AsyncClient(
-            base_url=self.base_url, transport=transport, timeout=httpx.Timeout(15.0, read=300.0)
-        )
+        self._client = httpx.AsyncClient(base_url=self.base_url, transport=transport, timeout=REQUEST_TIMEOUT)
 
     @property
     def configured(self) -> bool:
@@ -82,7 +85,9 @@ class DifyClient:
             "conversation_id": conversation_id or "",
         }
         try:
-            async with self._client.stream("POST", "/chat-messages", json=body, headers=self._auth) as resp:
+            async with self._client.stream(
+                "POST", "/chat-messages", json=body, headers=self._auth, timeout=STREAM_TIMEOUT
+            ) as resp:
                 if not resp.is_success:
                     await resp.aread()
                     raise _error_from(resp)
@@ -109,7 +114,7 @@ class DifyClient:
     async def open_file(self, url: str) -> httpx.Response:
         """以流式打开文件（签名链接自带凭证，不带 Authorization）；调用方负责 aclose()。"""
         try:
-            resp = await self._client.send(self._client.build_request("GET", url), stream=True)
+            resp = await self._client.send(self._client.build_request("GET", url, timeout=FILE_TIMEOUT), stream=True)
         except httpx.HTTPError as e:
             raise _unreachable(e) from e
         if not resp.is_success:

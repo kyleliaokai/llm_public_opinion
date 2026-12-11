@@ -56,11 +56,11 @@ def _redact_keys(value: Any) -> Any:
     if isinstance(value, list):
         return [_redact_keys(v) for v in value]
     if isinstance(value, str):
-        return _redact_text(value)
+        return redact_text(value)
     return value
 
 
-def _redact_text(text: str) -> str:
+def redact_text(text: str) -> str:
     text = _HEADER_LINE.sub(lambda m: m.group(1) + REDACTED, text)
     text = _BEARER.sub("Bearer " + REDACTED, text)
     return _APP_KEY.sub("app-" + REDACTED, text)

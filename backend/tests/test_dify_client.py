@@ -142,3 +142,25 @@ async def test_open_file_error_status_by_sign():
     r = await c.open_file("http://dify.example/files/tools/abc.png?timestamp=1&nonce=0&sign=fresh")
     await r.aclose()
     await c.aclose()
+
+
+async def test_timeouts_short_for_requests_long_for_stream_and_files():
+    seen = {}
+
+    def handler(r):
+        seen[r.url.path] = r.extensions["timeout"]
+        if r.url.path == "/v1/chat-messages":
+            return httpx.Response(200, content=b'data: {"event": "x"}\n\n')
+        return httpx.Response(200, json={})
+
+    c = DifyClient(BASE_URL, "k", "u", httpx.MockTransport(handler))
+    await c.parameters()
+    await c.stop("t1")
+    [e async for e in c.stream_chat("q", None)]
+    r = await c.open_file("http://dify.example/files/tools/abc.png?sign=x")
+    await r.aclose()
+    await c.aclose()
+    short = {"connect": 15.0, "read": 15.0, "write": 15.0, "pool": 15.0}
+    assert seen["/v1/parameters"] == short and seen["/v1/chat-messages/t1/stop"] == short
+    assert seen["/v1/chat-messages"] == {**short, "read": 300.0}
+    assert seen["/files/tools/abc.png"] == {**short, "read": 60.0}
