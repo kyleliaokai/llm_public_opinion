@@ -54,9 +54,10 @@ def login(body: AuthBody, request: Request, response: Response):
 
 
 @auth_router.post("/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response):
+    state = request.app.state
     response.delete_cookie(SESSION_COOKIE, path="/api/agent")
-    return {"ok": True}
+    return envelope({"ok": True}, source="real", as_of=get_as_of(state.engine, state.settings))
 
 
 @router.get("/ping")

@@ -13,6 +13,7 @@ def _client(tmp_path, code):
         agent_db_path=str(tmp_path / "agent.db"),
         dify_base_url="",
         dify_api_key="",
+        dify_user="test",
         agent_access_code=code,
         agent_session_secret="test-secret",
     )
@@ -78,7 +79,8 @@ def test_logout_clears_cookie(c):
     c.post("/api/agent/auth", json={"code": "暗号"})
     assert c.get("/api/agent/ping").status_code == 200
     r = c.post("/api/agent/logout")
-    assert r.status_code == 200 and "path=/api/agent" in r.headers["set-cookie"].lower()
+    assert r.status_code == 200 and r.json()["data"] == {"ok": True}
+    assert "path=/api/agent" in r.headers["set-cookie"].lower()
     assert c.get("/api/agent/ping").status_code == 401
 
 
