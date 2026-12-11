@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import httpx
+
 FIXTURES = Path(__file__).parent / "fixtures" / "dify"
 ORIGIN = "http://dify.example"
 BASE_URL = f"{ORIGIN}/v1"
@@ -16,3 +18,73 @@ def load_events(name: str) -> list[dict]:
         if line.startswith("data:"):
             events.append(json.loads(line[5:].strip()))
     return events
+
+
+_CONTENT_TYPES = {
+    "png": "image/png",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+class FakeDify:
+    """Dify 服务 API 的假实现（httpx.MockTransport），供客户端与接口测试使用。"""
+
+    def __init__(self, chat_fixture: str = "chat_ok.sse"):
+        self.chat_fixture = chat_fixture
+        self.calls: list[httpx.Request] = []
+        # 按签名链接的 sign 参数指定文件状态码，默认 200
+        self.file_status: dict[str, int] = {}
+        messages = json.loads((FIXTURES / "messages.json").read_text(encoding="utf-8"))
+        self.conversations_page: dict = {
+            "limit": 20,
+            "has_more": False,
+            "data": [
+                {
+                    "id": messages["data"][0]["conversation_id"],
+                    "name": "广东湖北26年声量对比",
+                    "inputs": {},
+                    "status": "normal",
+                    "created_at": 1700000000,
+                    "updated_at": 1700000100,
+                }
+            ],
+        }
+        self.messages_pages: list[dict] = [messages]
+        self._messages_served = 0
+        self.transport = httpx.MockTransport(self._handle)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        path, method = request.url.path, request.method
+        if method == "GET" and path == "/v1/parameters":
+            return httpx.Response(
+                200,
+                json={
+                    "opening_statement": "你好，我是舆情分析助手。",
+                    "suggested_questions": ["对比广东和湖北的声量", "本周流感舆情概况", "生成一份分析报告"],
+                },
+            )
+        if method == "GET" and path == "/v1/conversations":
+            return httpx.Response(200, json=self.conversations_page)
+        if method == "GET" and path == "/v1/messages":
+            page = self.messages_pages[min(self._messages_served, len(self.messages_pages) - 1)]
+            self._messages_served += 1
+            return httpx.Response(200, json=page)
+        if method == "POST" and path == "/v1/chat-messages":
+            return httpx.Response(
+                200, content=sse_bytes(self.chat_fixture), headers={"content-type": "text/event-stream"}
+            )
+        if method == "POST" and path.startswith("/v1/chat-messages/") and path.endswith("/stop"):
+            return httpx.Response(200, json={"result": "success"})
+        if method == "POST" and path.startswith("/v1/messages/") and path.endswith("/feedbacks"):
+            return httpx.Response(200, json={"result": "success"})
+        if method == "GET" and path.startswith("/files/tools/"):
+            status = self.file_status.get(request.url.params.get("sign", ""), 200)
+            if status != 200:
+                return httpx.Response(status, json={"message": "file error"})
+            ext = path.rsplit(".", 1)[-1]
+            headers = {"content-type": _CONTENT_TYPES.get(ext, "application/octet-stream")}
+            if ext == "docx":
+                headers["content-disposition"] = "attachment; filename=report.docx"
+            return httpx.Response(200, content=b"PNGDATA", headers=headers)
+        return httpx.Response(404, json={"message": "not found"})

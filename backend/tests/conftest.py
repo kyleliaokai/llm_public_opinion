@@ -80,3 +80,8 @@ def client(synced_engine, tmp_path):
     )
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
