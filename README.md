@@ -10,7 +10,7 @@
 | 数据接入（含字典管理） | `/ingest` | 真实快照 `mock/snapshot/ingest.json`、`pending.json` |
 | 真伪与线索 | `/veracity` | 原文与症状提及率为真实快照；真伪标签、置信度为模拟 |
 | 预警预测 | `/warning` | 真实快照 `mock/snapshot/warning.json`（flu_warning 全表） |
-| 智能体工作台 | `/agent` | 演示剧本 `mock/agent.ts`，按 Dify 流式事件编排 |
+| 智能体工作台 | `/agent` | 真实 Dify Chatflow（经后端 `/api/agent/*` 中转） |
 | 报告中心 / 阅读页 | `/reports`、`/reports/:id` | 模拟 `mock/reports.ts` |
 | 支撑资源 | `/resources/knowledge`、`/models`、`/cases` | 模拟；南方 ILI 模型指标来自真实回测 |
 | 登录 | `/login` | — |
@@ -31,7 +31,7 @@ docs/       设计文档与实施计划
 ```bash
 # 1. 后端依赖
 cd backend
-/opt/homebrew/bin/python3.12 -m venv .venv
+/opt/homebrew/bin/python3.12 -m venv .venv   # 没有该路径时可用 `uv venv --python 3.12 .venv`
 .venv/bin/pip install -r requirements.txt
 
 # 2. 配置（仓库根目录；.env 不入库）
@@ -50,6 +50,50 @@ pnpm dev                       # http://localhost:5173
 ```
 
 不想连数据库时：`SYNC_ENABLED=false .venv/bin/uvicorn app.main:app --port 8000`，后端只读取已有的 `local.db`。
+
+## 智能体工作台（Dify）
+
+`/agent` 通过后端 `/api/agent/*` 接口接入真实 Dify Chatflow，浏览器不会接触 Dify 地址和密钥。以下配置写在仓库根目录 `.env`（不入库，模板见 `.env.example`）：
+
+| 配置项 | 含义 |
+|---|---|
+| `DIFY_BASE_URL` | Dify Chatflow 的接口地址（带 `/v1`）。未配置时 `/api/agent/*` 返回 503「未配置 Dify」 |
+| `DIFY_API_KEY` | Dify 应用密钥，仅后端使用 |
+| `DIFY_USER` | 调用 Dify 时使用的用户标识，默认 `yuqing-platform` |
+| `AGENT_DB_PATH` | 智能体本地库路径，默认 `backend/agent.db` |
+| `AGENT_ACCESS_CODE` | 访问码。留空表示不校验；外网部署必须设置 |
+| `AGENT_SESSION_SECRET` | 访问码通过后签发会话凭据的密钥；外网部署必须设置 |
+
+`backend/agent.db` 是本地 SQLite，保存对话列表、执行过程等，供左栏历史与刷新后回看使用，不入库，可随时删除重建。
+
+### 外网部署要求
+
+- 必须走 HTTPS。
+- 必须设置 `AGENT_ACCESS_CODE` 和 `AGENT_SESSION_SECRET`。
+- 反向代理对 `/api/agent/chat` 设置 `proxy_buffering off`（否则流式输出会被攒到最后），读超时不少于 300 秒。
+- 登录限流按 `X-Forwarded-For` **最右侧**一段计数，因此：后端前面必须有且仅有一层反向代理；该代理要把客户端 IP 追加到 `X-Forwarded-For`，并设置 `X-Forwarded-Proto`；后端端口不得直接对外暴露，否则调用方可伪造该头绕过限流。
+
+Nginx 示例（域名、证书、端口均为占位）：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name your-domain.example;
+
+    location /api/agent/chat {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
 
 ## 数据来源与「真实 / 模拟」角标
 
