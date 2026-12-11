@@ -19,8 +19,14 @@ class Settings(BaseSettings):
     sync_interval_minutes: int = 60
     as_of_override: date | None = None
     offline: bool = False
+    dify_base_url: str = ""
+    dify_api_key: str = ""
+    dify_user: str = "yuqing-platform"
+    agent_db_path: str = "backend/agent.db"
+    agent_access_code: str = ""
+    agent_session_secret: str = ""
 
-    @field_validator("local_db_path")
+    @field_validator("local_db_path", "agent_db_path")
     @classmethod
     def _absolute(cls, v: str) -> str:
         p = Path(v)
