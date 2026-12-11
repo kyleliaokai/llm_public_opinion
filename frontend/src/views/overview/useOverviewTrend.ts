@@ -10,7 +10,7 @@ const trendKey: InjectionKey<TrendRequest> = Symbol('overview-trend')
 function createTrendRequest() {
   const filters = useFiltersStore()
   return useAsync((signal) => getTrend(filters.params(), signal), () => filters.params(),
-    { datasets: ['daily_count'] }, { debounceMs: 150 })
+    { datasets: ['daily_count'] })
 }
 
 export function provideOverviewTrend() {

@@ -55,7 +55,7 @@ def query_result_opinions(engine: Engine, source, f: Filters, scope: str, q: str
                           size: int, cursor: str | None) -> dict:
     scopes = [scope] if scope in ("domestic", "overseas") else ["domestic", "overseas"]
     lanes = [(kind, separator) for kind in scopes for separator in ("-", "/")]
-    fingerprint = hashlib.sha256(json.dumps([asdict(f), scope, q, size, veracity_fingerprint(engine, source)],
+    fingerprint = hashlib.sha256(json.dumps(["true-news-v1", asdict(f), scope, q, size, veracity_fingerprint(engine, source)],
                                            sort_keys=True, default=str).encode()).hexdigest()
     year, positions = f.end.year, [None] * len(lanes)
     if cursor:
@@ -75,7 +75,7 @@ def query_result_opinions(engine: Engine, source, f: Filters, scope: str, q: str
                     raise ValueError()
         except (ValueError, TypeError, KeyError, UnicodeError):
             raise ValueError("翻页位置无效或筛选已变化，请返回第一页") from None
-    conditions, params, regions = [], [], {}
+    conditions, params, regions = ["classification_label = %s"], ["真"], {}
     with engine.connect() as conn:
         countries = dict(conn.execute(select(country.c.iso3, country.c.name_zh)).all())
         provinces = dict(conn.execute(select(province.c.code, province.c.name_zh)).all())

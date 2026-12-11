@@ -8,6 +8,7 @@ import { useMetaStore } from '@/stores/meta'
 import { foldSeries } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 
+defineProps<{ expanded?: boolean }>()
 const meta = useMetaStore()
 const { data, meta: m, loading, error, reload } = useOverviewTrend()
 
@@ -35,15 +36,15 @@ const option = computed<EChartsOption>(() => ({
 <template>
   <ChartCard title="病原构成" subtitle="声量占比" :source="m?.source" :note="m?.note" :loading="loading" :error="error"
     :has-data="!!data" :empty="!slices.length" @retry="reload">
-    <div v-if="single" class="hero">
+    <div v-if="single" class="hero" :class="{ 'hero-centered': expanded }">
       <i class="sw" :style="{ background: slices[0].color }"></i>
       <span class="hero-name">{{ slices[0].name }}</span>
       <span class="hero-number num">{{ formatVolume(slices[0].value) }}</span>
       <small>条</small>
     </div>
-    <div v-else class="donut-wrap">
+    <div v-else class="donut-wrap" :class="{ expanded }">
       <div class="donut">
-        <EChart :option="option" height="112px" />
+        <EChart :option="option" :height="expanded ? '144px' : '112px'" />
         <div class="center num"><b>{{ formatVolume(total) }}</b><small>总声量</small></div>
       </div>
       <ul class="legend">
@@ -76,4 +77,10 @@ const option = computed<EChartsOption>(() => ({
 .hero-name { font-size: 13px; color: var(--ink-2); }
 .hero-number { font-size: 34px; font-weight: 300; letter-spacing: -.5px; }
 .hero small { color: var(--ink-3); }
+.hero-centered { flex: 1; justify-content: center; align-items: center; }
+.expanded { flex: 1; justify-content: center; gap: 12px; min-height: 0; }
+.expanded .donut { width: 144px; }
+.expanded .center b { font-size: 20px; }
+.expanded .legend { flex: 0 1 230px; }
+.expanded .legend-row { padding: 3px 0; gap: 6px; }
 </style>

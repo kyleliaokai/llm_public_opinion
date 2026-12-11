@@ -24,4 +24,7 @@ def opinions(request: Request, ctx: FilterContext = Depends(parse_filters),
             raise HTTPException(422, detail=str(exc)) from None
     else:
         data = query_opinions(request.app.state.engine, ctx.filters, scope, q, page, size)
-    return envelope(data, source="real", as_of=ctx.as_of, note=ctx.note)
+    result = envelope(data, source="real", as_of=ctx.as_of, note=ctx.note)
+    if request.app.state.settings.query_engine != 'embedded':
+        result['meta'].pop('snapshot', None)
+    return result

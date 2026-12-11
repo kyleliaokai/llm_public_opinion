@@ -10,8 +10,7 @@ import CountryRanking from './CountryRanking.vue'
 import KpiRow from './KpiRow.vue'
 import OpinionFeed from './OpinionFeed.vue'
 import PathogenDonut from './PathogenDonut.vue'
-import SurgeList from './SurgeList.vue'
-import VolumeTrend from './VolumeTrend.vue'
+import OverviewWarningCarousel from './OverviewWarningCarousel.vue'
 import { provideOverviewTrend } from './useOverviewTrend'
 
 const filters = useFiltersStore()
@@ -22,10 +21,10 @@ const isChina = computed(() => filters.country === 'CHN')
 const mapParams = () => ({ start: filters.start, end: filters.end, pathogens: filters.pathogens.join(',') || undefined })
 const world = useAsync((signal) => getWorld(mapParams(), signal), () => JSON.stringify(mapParams()),
   { datasets: ['daily_count'], enabled: () => !isChina.value },
-  { enabled: () => !isChina.value, debounceMs: 150 })
+  { enabled: () => !isChina.value })
 const china = useAsync((signal) => getChina(mapParams(), signal), () => JSON.stringify(mapParams()),
   { datasets: ['daily_count'], enabled: () => isChina.value },
-  { enabled: () => isChina.value, debounceMs: 150 })
+  { enabled: () => isChina.value })
 
 const layer = computed(() => (isChina.value ? china : world))
 const rows = computed(() => isChina.value
@@ -54,14 +53,13 @@ function onSelect(id: string) {
       </ChartCard>
       <div class="side">
         <div class="side-inner">
-          <PathogenDonut />
-          <OpinionFeed />
+          <OverviewWarningCarousel />
         </div>
       </div>
     </div>
     <div class="row bottom">
-      <VolumeTrend />
-      <SurgeList />
+      <PathogenDonut expanded />
+      <OpinionFeed />
     </div>
   </div>
 </template>
@@ -69,11 +67,11 @@ function onSelect(id: string) {
 <style scoped>
 .overview { display: flex; flex-direction: column; gap: var(--gap); padding: 14px 20px 24px; min-width: 1280px; }
 .row { display: grid; gap: var(--gap); }
-.main { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: stretch; }
+.main { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: stretch; min-height: 490px; }
 .main > :deep(.card) { height: 100%; }
-/* the map card sets the row height; the side column fits into it and the feed scrolls */
+/* Keep the warning carousel aligned with the map row. */
 .side { position: relative; min-height: 0; }
 .side-inner { position: absolute; inset: 0; display: flex; flex-direction: column; gap: var(--gap); }
-.side-inner > :deep(.card:last-child) { flex: 1; min-height: 0; overflow: hidden; }
-.bottom { grid-template-columns: 2fr 1fr; }
+.side-inner > :deep(.warning-carousel) { flex: 1; min-height: 0; }
+.bottom { grid-template-columns: minmax(0, 35fr) minmax(0, 65fr); grid-auto-rows: 280px; }
 </style>

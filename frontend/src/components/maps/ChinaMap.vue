@@ -65,7 +65,7 @@ const option = computed((): EChartsOption => {
         data: props.items.map((i) => ({ name: i.code, value: i.value })),
       },
       {
-        type: 'effectScatter', coordinateSystem: 'geo', symbolSize: 7, rippleEffect: { scale: 3, brushType: 'stroke' },
+        type: 'scatter', coordinateSystem: 'geo', symbolSize: 7,
         symbol: 'circle', itemStyle: { color: 'transparent', borderColor: INK, borderWidth: 1.5 }, tooltip: { show: false }, silent: true,
         data: props.items.filter((i) => i.surge && centroids.value[i.code]).map((i) => ({ name: i.code, value: centroids.value[i.code] })),
       } as any,

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getOpinions } from '@/api/endpoints'
 import ChartCard from '@/components/common/ChartCard.vue'
 import { useAsync } from '@/composables/useAsync'
+import { usePublications } from '@/composables/usePublications'
+import { useSequentialCarousel } from '@/composables/useSequentialCarousel'
 import { useFiltersStore } from '@/stores/filters'
 import { useMetaStore } from '@/stores/meta'
-import { daysBetween } from '@/utils/date'
 import { loadCursorPage } from '@/utils/cursor'
 
 const filters = useFiltersStore()
@@ -19,32 +20,22 @@ async function loadOpinions(signal: AbortSignal) {
   return loadCursorPage((next) => getOpinions({ ...params, cursor: next }, signal), cursor.value,
     () => request === requestId && !signal.aborted, '新闻')
 }
-const { data, meta: m, loading, error, reload } = useAsync(loadOpinions, () => [filters.params(), cursor.value], undefined, { debounceMs: 150 })
-
-function refresh() {
-  if (cursor.value) cursor.value = null
+const { data, meta: m, loading, error, reload } = useAsync(loadOpinions, () => [filters.params(), cursor.value])
+usePublications({ datasets: ['domestic', 'overseas'] }, () => {
+  // Cursors belong to a specific immutable news snapshot. Restart at the latest page on publication.
+  if (cursor.value !== null) cursor.value = null
   else void reload()
-}
-
-let timer: number | undefined
-onMounted(() => {
-  timer = window.setInterval(() => {
-    if (!loading.value && (data.value?.items.length || !data.value?.next_cursor)) refresh()
-  }, 60_000)
 })
-onBeforeUnmount(() => { requestId += 1; window.clearInterval(timer) })
+const opinions = computed(() => data.value?.items ?? [])
+const { index, moving, hovered, focused, visibleCount, trackItems, move } = useSequentialCarousel(opinions,
+  { enabled: () => !loading.value && !error.value })
+
+onBeforeUnmount(() => { requestId += 1 })
 
 function place(o: { province_name: string | null; country_name: string | null }) {
   return o.province_name ?? o.country_name ?? '未知地区'
 }
-function ago(pubTime: string): string {
-  const asOf = meta.asOf
-  if (!asOf) return pubTime.slice(0, 16)
-  const d = daysBetween(pubTime.slice(0, 10), asOf)
-  if (d <= 0) return `当日 ${pubTime.slice(11, 16)}`
-  if (d < 30) return `${d} 天前`
-  return pubTime.slice(0, 10)
-}
+const publicationTime = (pubTime: string) => pubTime.replace('T', ' ').slice(0, 16)
 const tag = (code: string) => meta.pathogenByCode(code)?.name_zh ?? code
 </script>
 
@@ -55,30 +46,48 @@ const tag = (code: string) => meta.pathogenByCode(code)?.name_zh ?? code
     <template #actions>
       <button v-if="data?.next_cursor && !data.items.length" :disabled="loading" @click="cursor = data.next_cursor">继续查找</button>
     </template>
-    <ul class="feed">
-      <li v-for="o in data?.items" :key="o.id" class="opinion-item">
+    <div v-if="data?.items.length" class="feed-carousel" role="region" aria-label="实时舆情轮播" aria-roledescription="轮播"
+      @mouseenter="hovered = true" @mouseleave="hovered = false" @focusin="focused = true" @focusout="focused = false">
+    <div class="feed-viewport">
+    <ul class="feed" :class="{ 'is-moving': moving }" :style="{ '--visible-count': visibleCount }" :aria-label="`第${index + 1}条，共${opinions.length}条`">
+      <li v-for="{ item: o, slot, buffer } in trackItems" :key="slot" class="opinion-item" :aria-hidden="buffer || undefined">
         <div class="fm">
           <span class="src">{{ o.source ?? '未知来源' }}</span>
           <span>{{ place(o) }}</span>
           <span class="tags"><span v-for="p in o.pathogens.slice(0, 2)" :key="p" class="tg">{{ tag(p) }}</span></span>
+          <time class="tm num" :datetime="o.pub_time">{{ publicationTime(o.pub_time) }}</time>
         </div>
-        <a v-if="o.url" class="ft" :href="o.url" target="_blank" rel="noopener noreferrer">{{ o.headline || o.summary }}</a>
+        <a v-if="o.url" class="ft" :href="o.url" :tabindex="buffer ? -1 : undefined" target="_blank" rel="noopener noreferrer">{{ o.headline || o.summary }}</a>
         <div v-else class="ft">{{ o.headline || o.summary }}</div>
-        <div class="tm num">{{ ago(o.pub_time) }}</div>
       </li>
     </ul>
+    </div>
+    <footer v-if="opinions.length > 1" class="feed-controls">
+      <button type="button" aria-label="上一条舆情" @click="move(-1)">上一条</button>
+      <span class="num">{{ index + 1 }} <i>/ {{ opinions.length }}</i></span>
+      <button type="button" aria-label="下一条舆情" @click="move(1)">下一条</button>
+    </footer>
+    </div>
   </ChartCard>
 </template>
 
 <style scoped>
-.feed { list-style: none; margin: 0; padding: 0; position: absolute; inset: 10px 14px 14px; overflow-y: auto; }
-.opinion-item { padding: 8px 0; border-top: 1px solid var(--line-soft); }
-.opinion-item:first-child { border-top: none; padding-top: 0; }
-.fm { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-3); }
+.feed-carousel { display: flex; flex-direction: column; position: absolute; inset: 10px 14px 14px; min-height: 0; gap: 6px; }
+.feed-viewport { flex: 1; min-height: 0; overflow: hidden; }
+.feed { list-style: none; margin: 0; padding: 0; height: 100%; display: flex; flex-direction: column; }
+.feed.is-moving { transform: translateY(calc(-100% / var(--visible-count))); transition: transform .45s ease-in-out; }
+.opinion-item { flex: 0 0 calc(100% / var(--visible-count)); box-sizing: border-box; padding: 3px 0; border-top: 1px solid var(--line-soft); min-height: 0; overflow: hidden; }
+.opinion-item:first-child { border-top: none; }
+.fm { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 1.2; color: var(--ink-3); }
 .src { font-weight: 600; color: var(--ink-2); }
 .tags { margin-left: auto; display: flex; gap: 4px; }
 .tg { background: var(--track); color: var(--ink-2); padding: 0 6px; border-radius: 3px; }
-.ft { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; margin-top: 3px; color: var(--ink); }
+.ft { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; line-height: 1.35; margin-top: 2px; color: var(--ink); }
 a.ft:hover { text-decoration: underline; }
-.tm { font-size: 11px; color: var(--ink-3); margin-top: 2px; }
+.tm { font-size: 10px; line-height: 1.2; color: var(--ink-3); white-space: nowrap; }
+.feed-controls { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line-soft); padding-top: 5px; font-size: 10px; color: var(--ink-3); }
+.feed-controls button { background: none; border: 0; padding: 0; font: inherit; color: var(--ink-2); cursor: pointer; }
+.feed-controls button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.feed-controls i { font-style: normal; }
+@media (prefers-reduced-motion: reduce) { .feed.is-moving { transition: none; } }
 </style>

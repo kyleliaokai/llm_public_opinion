@@ -1,14 +1,16 @@
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+import json
 
-from fastapi import APIRouter, Depends, Request
+import pymysql
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.analytics.surge import BASELINE, WINDOW, surge_stat
 from app.core.envelope import envelope
 from app.core.filters import FilterContext, Filters, parse_filters
 from app.dicts.repo import list_countries, list_pathogens, list_provinces
 from app.providers.volume import COVERAGE_START, VolumeProvider
-from app.providers.volume_warning import forecast_warning
+from app.providers.published_volume_warning import published_forecast_warning
 
 router = APIRouter(prefix="/api/overview", tags=["overview"])
 
@@ -48,6 +50,29 @@ def _names(request: Request) -> tuple[dict, dict, dict]:
             {p["code"]: p for p in list_pathogens(engine)})
 
 
+@router.get('/warnings')
+def warning_carousel(request: Request, ctx: FilterContext = Depends(parse_filters)):
+    f = ctx.filters
+    cnames, pnames, pathogens = _names(request)
+    keywords = tuple(sorted({p['name_zh'] for code, p in pathogens.items()
+                             if not f.pathogens or code in f.pathogens}))
+    origin = min(f.end, datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=1))
+    rows = request.app.state.results.volume_warning_country_forecasts(f.country, f.province, keywords, origin)
+    items = []
+    for row in rows:
+        payload = json.loads(row['payload']) if isinstance(row['payload'], str) else row['payload']
+        if payload.get('category') != 'pathogen':
+            continue
+        forecast = [point for point in payload.get('forecast', []) if point['date'] > f.end.isoformat()]
+        if not forecast:
+            continue
+        place = cnames.get(row['country_code'], row['country_code'])
+        province = pnames.get(row['province_code'], row['province_code'])
+        items.append({**payload, 'forecast': forecast, 'country': row['country_code'],
+                      'province': row['province_code'], 'country_name': f'{place} · {province}' if province else place})
+    return envelope({'items': items, 'query_end': f.end.isoformat()}, source='real', as_of=ctx.as_of)
+
+
 @router.get("/kpis")
 def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
     v: VolumeProvider = request.app.state.volume
@@ -58,15 +83,21 @@ def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
     current, prior, *sparks = v.summaries(f, [(f.start, f.end), (previous.start, previous.end), *buckets])
     vol, vol_prev = current["volume"], prior["volume"]
     place = pnames.get(f.province) or cnames.get(f.country) if f.country else None
-    warnings = forecast_warning(request.app.state.engine, request.app.state.results, f,
-                                cache=getattr(request.app.state, "overview_warning_cache", None))
+    try:
+        warnings = published_forecast_warning(request.app.state.engine, request.app.state.settings,
+                                              request.app.state.results, f, request.app.state.overview_warning_cache)
+        warning_note = warnings.get("reason")
+    except (HTTPException, pymysql.MySQLError):
+        warnings = {"items": []}
+        warning_note = "声量预测结果暂不可用"
     forecast_end = (f.end + timedelta(days=7)).isoformat()
     alarms = []
     for item in warnings["items"]:
         alert_dates = [point["date"] for point in item["forecast"]
                        if point["level"] == "alert" and f.end.isoformat() < point["date"] <= forecast_end]
         if alert_dates:
-            alarms.append({"keyword": item["keyword"], "date": min(alert_dates),
+            grade = next(point["warning_grade"] for point in item["forecast"] if point["date"] == min(alert_dates))
+            alarms.append({"keyword": item["keyword"], "date": min(alert_dates), "warning_grade": grade,
                            "country": f.country, "country_name": cnames.get(f.country) if f.country else "全球",
                            "province": f.province, "province_name": pnames.get(f.province) if f.province else None})
     alarms.sort(key=lambda item: (item["date"], item["keyword"]))
@@ -85,9 +116,9 @@ def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
          "change": pathogens_now - prior["pathogens"], "change_kind": "abs",
          "spark": [item["pathogens"] for item in sparks],
          "source": v.source, "note": None},
-        {"key": "alarms", "label": "预警", "value": len(alarms), "unit": "项",
+        {"key": "alarms", "label": "预警", "value": len(alarms) if warning_note is None else None, "unit": "项",
          "change": None, "change_kind": "abs",
-         "spark": [], "source": "real", "note": None, "warnings": alarms},
+         "spark": [], "source": "real", "note": warning_note, "warnings": alarms},
     ]
     return envelope(data, source="real" if v.source == "real" else "mixed", as_of=ctx.as_of, note=ctx.note)
 

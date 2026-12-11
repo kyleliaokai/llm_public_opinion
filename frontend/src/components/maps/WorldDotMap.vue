@@ -98,7 +98,6 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
         <g v-for="r in rings" :key="r.iso">
           <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" stroke="#fff" stroke-width="3.5" />
           <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="INK" stroke-width="1.4" />
-          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="INK" stroke-width="1" class="pulse" />
         </g>
         <g v-for="l in labels" :key="l.iso">
           <circle :cx="l.x" :cy="l.y" r="2" :fill="INK" />
@@ -124,9 +123,6 @@ svg { width: 100%; height: auto; display: block; }
 .dot { cursor: pointer; }
 .lbl { font-size: 11px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .legend { position: absolute; left: 0; bottom: 0; }
-.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
-@keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.8); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: 0; } }
 .tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(14, 23, 38, .08); display: flex; gap: 8px; align-items: baseline; white-space: nowrap; z-index: 2; }
 .tip em { font-style: normal; color: var(--alert); font-weight: 600; }
 .tip .sw { width: 10px; height: 10px; border-radius: 50%; align-self: center; order: -1; }
