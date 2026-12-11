@@ -33,3 +33,15 @@ backend/logs/
 .pytest_cache/
 .pytest-*/
 pytest-cache-files-*/
+.volume-warning-stage/
+backend/.test-tmp-volume-*/
+backend/.test-tmp-analytics-*/
+backend/analytics-snapshots/
+
+# local diagnostics and generated reports
+docs/performance/
+scripts/audit_*_live.py
+scripts/audit_browser_performance.py
+*.tsbuildinfo
+.coverage
+htmlcov/
