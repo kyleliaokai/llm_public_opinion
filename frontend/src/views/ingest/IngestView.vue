@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { getIngestDictionaries, getIngestStatus } from '@/api/endpoints'
 import EChart from '@/components/charts/EChart.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
+import CountryVolumeCharts from './CountryVolumeCharts.vue'
 import { useAsync } from '@/composables/useAsync'
 import { formatDateTime, formatVolume } from '@/utils/format'
 
@@ -20,24 +21,22 @@ const pendingNote = computed(() => {
   if (!coverage) return '声量表未匹配的词，最多展示 100 项'
   return `按已发布分区统计；当前规则完成 ${coverage.completed_days}/${coverage.expected_days ?? '—'} 天，${coverage.complete ? '已补齐' : '分批补齐中'}；最多展示 100 项`
 })
-const tables = computed(() => data.value?.tables ?? [])
+const tables = computed(() => (data.value?.tables ?? []).filter(table => table.key !== 'warning'))
 const daily = computed(() => data.value?.daily ?? [])
 const nodes = computed(() => {
   const pending = { status: 'todo', label: '等待同步记录' }
   const mysql = data.value?.direct ? { status: 'ok', label: '已连接' } : data.value?.tasks.mysql ?? pending
   const veracity = data.value?.tasks.veracity ?? pending
-  const counts = (key: string) => tables.value.find((table) => table.key === key)?.rows
+  const counts = (key: string) => tables.value.find((table) => table.key === key)?.total
   const volume = (key: string) => counts(key) == null ? '—' : formatVolume(counts(key)!)
   return [
-    { name: '原始舆情采集', where: '上游采集系统', status: 'todo', label: '本系统未监测', value: '—', note: '本系统只读取上游结果，不推断采集运行状态' },
-    { name: '真伪模型判定', where: 'classification.parquet', ...veracity, value: volume('veracity'), note: '已更新数据' },
+    { ...(tables.value.find((table) => table.key === 'veracity') ?? veracity), name: '真伪模型判定采集', where: 'MySQL 真伪汇总', value: volume('veracity'), note: data.value?.config.offline ? '离线缓存' : '真伪汇总表样本总数' },
     { name: '新闻样本入库', where: 'domestic / overseas', ...mysql,
-      value: counts('domestic') == null || counts('overseas') == null ? '—' : `${data.value?.direct ? '约 ' : ''}${formatVolume(counts('domestic')! + counts('overseas')!)}`, note: '国内、国外新闻表' },
-    { name: '天级声量统计', where: 'public_opinion_daily_count', ...mysql, value: volume('daily_count'), note: '声量表记录行数' },
-    { name: '声量预警预测', where: 'public_opinion_flu_warning', ...mysql, value: volume('warning'), note: '读取预警表结果，本系统不运行预测模型' },
+      value: counts('domestic') == null || counts('overseas') == null ? '—' : formatVolume(counts('domestic')! + counts('overseas')!), note: '国内、国外新闻记录总数' },
+    { ...(tables.value.find((table) => table.key === 'daily_count') ?? mysql), name: '天级声量统计', where: 'public_opinion_daily_count', value: volume('daily_count'), note: '累计声量' },
+    { ...(tables.value.find((table) => table.key === 'volume_warning') ?? pending), name: '声量预警预测', where: 'MySQL 声量预测结果', value: volume('volume_warning'), note: '已保存的声量预测结果' },
   ]
 })
-const RESULT: Record<string, string> = { success: '成功', failed: '失败', skipped: '跳过', running: '运行中' }
 
 const dailyOption = computed<EChartsOption>(() => ({
   grid: { left: 8, right: 8, top: 34, bottom: 4, containLabel: true },
@@ -85,19 +84,24 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
     <template v-if="tab === 'status'">
       <section class="flow" aria-label="数据链路">
         <template v-for="(n, i) in nodes" :key="n.name">
-          <div class="node" :class="n.status">
-            <div class="node-top"><span class="step num">{{ i + 1 }}</span><span class="st">{{ n.label }}</span></div>
+          <div class="node" :class="[n.status, `node-${i}`]">
+            <div class="node-top"><span class="step num">{{ [1, 2, 2, 3][i] }}</span><span class="st">{{ n.label }}</span></div>
             <b>{{ n.name }}</b>
             <div class="node-v num">{{ n.value }}</div>
+            <small>{{ n.note }}</small>
           </div>
-          <div v-if="i < nodes.length - 1" class="arrow" :class="{ broken: nodes[i + 1].status === 'todo' }"><i></i></div>
         </template>
+        <svg class="branch-arrow" viewBox="0 0 48 200" preserveAspectRatio="none" role="img" aria-label="真伪模型判定采集分别流向新闻入库与声量统计">
+          <path d="M0 100 H20 M20 50 V150 M20 50 H45 M20 150 H45" />
+          <path class="arrow-tip" d="M40 47 L47 50 L40 53 Z M40 147 L47 150 L40 153 Z" />
+        </svg>
+        <div class="arrow forecast-arrow" role="img" aria-label="声量统计到声量预警预测"><i></i></div>
       </section>
 
       <section class="tables">
         <div v-for="t in tables" :key="t.table" class="tcard" :class="t.status">
           <div class="t-h"><b>{{ t.name }}</b><span class="dot"></span></div>
-          <div class="t-v num">{{ t.estimated && t.rows != null ? '约 ' : '' }}{{ t.rows?.toLocaleString('en-US') ?? '—' }}<small>{{ t.key === 'veracity' ? '条样本' : '行' }}</small></div>
+          <div class="t-v num">{{ t.estimated && t.total != null ? '约 ' : '' }}{{ t.total?.toLocaleString('en-US') ?? '—' }}<small>{{ t.unit }}</small></div>
           <div class="t-meta">更新时间 {{ formatDateTime(t.updated_at) }}</div>
         </div>
       </section>
@@ -129,29 +133,7 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
         </ChartCard>
       </div>
 
-      <ChartCard title="同步记录" source="real" :loading="loading" :error="error"
-        :empty="!data?.logs.length" empty-text="暂无同步记录" @retry="reload">
-        <div class="task-statuses">
-          <div v-for="task in (['veracity', 'mysql'] as const)" :key="task" class="task-status">
-            <b>{{ task === 'veracity' ? '真伪 Parquet' : 'MySQL 统计' }}</b>
-            <span>{{ data?.tasks[task].label ?? '等待同步' }}</span>
-            <span>{{ formatDateTime(data?.tasks[task].updated_at) }}</span>
-            <span v-if="data?.tasks[task].message" class="task-error">{{ data.tasks[task].message }}</span>
-          </div>
-        </div>
-        <el-table :data="data?.logs ?? []" size="small" class="log">
-          <el-table-column label="任务" width="120"><template #default="{ row }">{{ row.task === 'mysql' ? 'MySQL 统计' : '真伪 Parquet' }}</template></el-table-column>
-          <el-table-column label="开始时间" width="180"><template #default="{ row }">{{ formatDateTime(row.started_at) }}</template></el-table-column>
-          <el-table-column label="结束时间" width="180"><template #default="{ row }">{{ formatDateTime(row.finished_at) }}</template></el-table-column>
-          <el-table-column label="结果" width="90">
-            <template #default="{ row }"><span class="res" :class="row.status">{{ row.status === 'running' && row.message ? '待确认' : RESULT[row.status] ?? row.status }}</span></template>
-          </el-table-column>
-          <el-table-column prop="rows" label="汇总样本" />
-          <el-table-column prop="days_written" label="完成天数" />
-          <el-table-column prop="days_pending" label="待处理天数" />
-          <el-table-column prop="message" label="说明" min-width="160" />
-        </el-table>
-      </ChartCard>
+      <CountryVolumeCharts />
     </template>
 
     <template v-else>
@@ -223,8 +205,16 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
 .tabs button.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 .tabs em { font-style: normal; font-size: 11px; background: var(--alert); color: #fff; border-radius: 999px; padding: 0 6px; line-height: 16px; }
 
-.flow { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 16px; }
-.node { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 0 6px; }
+.flow { display: grid; grid-template-columns: 1fr 48px 1fr 36px 1fr; grid-template-rows: repeat(2, minmax(132px, auto)); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+.node { align-self: center; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px 6px; }
+.node-0 { grid-area: 1 / 1 / 3 / 2; }
+.node-1 { grid-area: 1 / 3 / 2 / 4; }
+.node-2 { grid-area: 2 / 3 / 3 / 4; }
+.node-3 { grid-area: 2 / 5 / 3 / 6; }
+.forecast-arrow { grid-area: 2 / 4 / 3 / 5; }
+.branch-arrow { grid-area: 1 / 2 / 3 / 3; width: 100%; height: 100%; }
+.branch-arrow path { fill: none; stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.branch-arrow .arrow-tip { fill: var(--ink); stroke: none; }
 .node-top { display: flex; align-items: center; justify-content: space-between; }
 .step { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--ink); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
 .node.ok .step { background: var(--ink); color: #fff; }
@@ -245,7 +235,7 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
 .arrow.broken i { background: repeating-linear-gradient(90deg, var(--ink-3) 0 4px, transparent 4px 7px); }
 .arrow.broken i::after { border-left-color: var(--ink-3); }
 
-.tables { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--gap); }
+.tables { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); }
 .tcard { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .tcard.todo { border-style: dashed; }
 .t-h { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
@@ -272,9 +262,6 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
 .cov-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .cov-tags span { font-size: 11.5px; background: var(--track); border-radius: 4px; padding: 2px 6px; }
 .cov-tags em { font-style: normal; color: var(--ink-3); margin-left: 4px; }
-.task-statuses { display: grid; gap: 8px; margin-bottom: 12px; }
-.task-status { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-2); }
-.task-error { color: var(--alert); }
 .res { font-size: 11px; padding: 0 6px; border-radius: 4px; }
 .res.success { color: var(--real-fg); background: var(--real-bg); }
 .res.failed { color: #fff; background: var(--alert); }

@@ -1,4 +1,6 @@
 import json
+import pymysql
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from sqlalchemy import Engine, func, or_, select
@@ -7,10 +9,10 @@ from app.core.config import Settings
 from app.dicts.repo import list_countries, list_pathogens, list_provinces
 from app.store.results import query_result_versions
 from app.store.schema import ingest_job, meta_kv, veracity_day_state
-from app.sync.classification import ClassificationSource
+from app.sync.mysql_veracity import MySQLVeracitySource
 from app.sync.monitor import DETAILS
 from app.sync.source import MySQLSource
-from app.sync.veracity import SYMPTOMS, veracity_fingerprint
+from app.sync.veracity import SYMPTOMS, veracity_cache_identity
 
 
 def _age(stamp: str) -> float:
@@ -46,8 +48,10 @@ def _snapshot(conn, identity: str) -> dict:
 
 
 def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None) -> dict:
+    if settings.query_engine == 'embedded' and source is not None:
+        source = source.bind()
     identity = MySQLSource(settings).ingest_identity()
-    fingerprint = veracity_fingerprint(engine, ClassificationSource(settings))
+    fingerprint = veracity_cache_identity(engine, MySQLVeracitySource(settings), settings.offline)
     tasks, logs, latest_jobs = {}, [], []
     with engine.connect() as conn:
         snapshot = _snapshot(conn, identity)
@@ -84,15 +88,47 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
         ("domestic", "国内新闻样本", settings.mysql_database, settings.mysql_domestic_table),
         ("overseas", "国外新闻样本", settings.mysql_database, settings.mysql_overseas_table),
         ("daily_count", "天级声量", settings.mysql_database, settings.mysql_daily_count_table),
-        ("warning", "预警预测", settings.mysql_warning_database, settings.mysql_warning_table),
     ):
         counts = current.get(key, {"rows": None, "latest": None, "days": None})
         state = tasks["mysql"]
         if counts.get("count_status") == "failed":
             state = {"status": "late", "label": "最近计数失败"}
         tables.append({"key": key, "name": name, "table": database + "." + table, **counts, **state})
-    tables.append({"key": "veracity", "name": "真伪已更新数据", "table": "classification.parquet → veracity_day_state",
+    if source is not None and not settings.offline:
+        try:
+            summary = source.publication_status("veracity")
+            tasks["veracity"] = {"status": "ok", "label": "按需查询 MySQL", "updated_at": summary["updated_at"]}
+        except pymysql.MySQLError:
+            summary = {"days": None, "rows": None, "latest": None, "updated_at": None}
+            tasks["veracity"] = {"status": "late", "label": "发布状态暂不可用"}
+    tables.append({"key": "veracity", "name": "真伪已发布数据" if not settings.offline else "真伪离线缓存",
+                   "table": settings.mysql_database + "." + settings.mysql_veracity_table,
                    **tasks["veracity"], **dict(summary)})
+    forecast_status = {"status": "todo", "label": "离线模式", "rows": None, "latest": None, "days": None}
+    if source is not None and not settings.offline:
+        try:
+            forecast_status = {**source.publication_status("volume_warning"), "status": "ok", "label": "按需查询 MySQL"}
+        except pymysql.MySQLError as exc:
+            forecast_status.update(status="todo" if exc.args[0] == 1146 else "late",
+                                   label="尚未发布声量预测" if exc.args[0] == 1146 else "发布状态暂不可用")
+    tables.append({"key": "volume_warning", "name": "声量预测已发布结果",
+                   "table": settings.mysql_database + "." + settings.mysql_volume_warning_table, **forecast_status})
+    if source is not None and not settings.offline:
+        selected = [table for table in tables if table["key"] in {"domestic", "overseas", "daily_count", "veracity"}]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            pending_totals = [(table, pool.submit(source.ingest_total, table["key"])) for table in selected]
+            for table, future in pending_totals:
+                try:
+                    table.update(future.result(), status="ok", label="按需查询 MySQL")
+                except pymysql.MySQLError:
+                    table.update(total=None, status="late", label="总量查询失败")
+    for table in tables:
+        if table["key"] == "daily_count":
+            # A cached row count is not an opinion total, including in offline mode.
+            table.setdefault("total", None)
+        else:
+            table.setdefault("total", table.get("rows"))
+        table["unit"] = "条声量" if table["key"] == "daily_count" else "条样本" if table["key"] == "veracity" else "条记录"
     coverage = {}
     for key, dictionary, field in (("provinces", list_provinces(engine), "code"),
                                    ("countries", list_countries(engine), "iso3")):
@@ -101,6 +137,15 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
     pinned = {job["id"] for job in latest_jobs}
     remaining = sorted((job for job in logs if job["id"] not in pinned), key=lambda row: row["id"], reverse=True)
     visible_logs = sorted(latest_jobs, key=lambda row: row["id"], reverse=True) + remaining[:max(0, log_limit - len(latest_jobs))]
+    if settings.query_engine == 'embedded' and source is not None:
+        snapshot_at = source.snapshot.manifest['source_snapshot_at']
+        delayed = source.snapshot.meta()['delayed']
+        snapshot = {**snapshot, 'generated_at': snapshot_at}
+        for table in tables:
+            table.update(status='late' if delayed else 'ok', label='完整数据更新延迟' if delayed else '最近完整同步',
+                         updated_at=snapshot_at)
+        for key in ('mysql', 'veracity'):
+            tasks[key] = {'status': 'late' if delayed else 'ok', 'label': '每小时完整更新', 'updated_at': snapshot_at}
     return {"tables": tables, "tasks": tasks, "snapshot_at": snapshot.get("generated_at"),
             "partitions": query_result_versions(engine, identity)["datasets"],
             "direct": False,

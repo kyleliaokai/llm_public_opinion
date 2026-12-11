@@ -7,10 +7,24 @@ from fastapi.responses import StreamingResponse
 
 from app.core.envelope import envelope
 from app.providers.ingest import query_dictionaries, query_ingest
+from app.providers.ingest_coverage import query_coverage
+from app.providers.ingest_countries import country_volume
 from app.store.results import query_result_versions
 from app.sync.source import MySQLSource
 
 router = APIRouter(prefix="/api/ingest", tags=["ingest"])
+
+
+@router.get("/country-volume")
+def countries(request: Request):
+    data = country_volume(request.app.state.engine, request.app.state.results, None, None)
+    return envelope(data, source="real", as_of=data["end"])
+
+
+@router.get("/coverage")
+def coverage(request: Request, start: date | None = None, end: date | None = None):
+    data = query_coverage(request.app.state.results, start, end)
+    return envelope(data, source="real", as_of=date.today())
 
 
 @router.get("/publications")
