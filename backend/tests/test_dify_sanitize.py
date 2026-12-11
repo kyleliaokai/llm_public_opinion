@@ -36,3 +36,26 @@ def test_map_files_stream_and_history_shapes():
     s = map_files([{"related_id": "f1", "filename": "a.docx", "type": "document", "mime_type": "x", "size": 5, "url": URL}], "c", "m")
     h = map_files([{"upload_file_id": "f1", "filename": "a.docx", "type": "document", "mime_type": "x", "size": 5, "url": URL}], "c", "m")
     assert s == h == [{"id": "f1", "filename": "a.docx", "type": "document", "mime_type": "x", "size": 5, "url": "/api/agent/files/c/m/f1"}]
+
+
+def test_header_redaction_nested_list_and_inline():
+    raw = "POST /q HTTP/1.1\r\nHost: h\r\nX-API-Key: abc123secret\r\n"
+    for outs in ({"result": {"request": raw}}, {"output": [raw]}, {"cmd": 'curl -H "X-API-Key: abc123secret" http://h'}):
+        out = clean_outputs(outs, O, "c", "m")
+        text = "".join(out.values())
+        assert "abc123secret" not in text and "***" in text
+
+
+def test_key_name_plurals_and_acronyms():
+    out = clean_outputs({"api_keys": "a", "secrets": "b", "passwords": "c", "XAPIKey": "d", "XAPIKEY": "e",
+                         "keyword": "k", "total_tokens": 9}, O, "c", "m")
+    for k in ("api_keys", "secrets", "passwords", "XAPIKey", "XAPIKEY"):
+        assert out[k] == "***"
+    assert out["keyword"] == "k" and out["total_tokens"] == "9"
+
+
+def test_link_regex_does_not_swallow_following_text():
+    assert rewrite_file_links(f"链接：{URL}。下一句 结束", O, "c", "m").endswith("。下一句 结束")
+    assert extract_file_links(f"链接：{URL}。下一句", O) == {"cb9b3aaa-9f1a-4939-996c-beebf5bfc60c": URL}
+    out = clean_outputs({"o": {"t": f"见 {URL}\n下一行内容"}}, O, "c", "m")
+    assert "下一行内容" in out["o"]

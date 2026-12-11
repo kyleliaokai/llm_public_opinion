@@ -8,10 +8,10 @@ MAX_FIELD_CHARS = 4000
 TRUNCATED_SUFFIX = "…（已截断）"
 
 _SENSITIVE_WORDS = {"key", "apikey", "secret", "password", "passwd", "authorization", "auth", "token"}
-_HEADER_LINE = re.compile(r"(?im)^(\s*(?:x-api-key|api-key|authorization)\s*:\s*).+$")
+_HEADER_LINE = re.compile(r"(?i)((?:x-api-key|api-key|authorization)\s*:[ \t]*)[^\r\n\"]+")
 _BEARER = re.compile(r"Bearer\s+\S+")
 _APP_KEY = re.compile(r"app-[A-Za-z0-9]{16,}")
-_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
 def dify_origin(base_url: str) -> str:
@@ -25,7 +25,7 @@ def file_proxy_url(cid: str, mid: str, file_id: str) -> str:
 
 def _link_pattern(origin: str) -> re.Pattern[str]:
     return re.compile(
-        re.escape(origin) + r"/files/tools/([0-9a-f-]{36})\.[A-Za-z0-9]+(?:\?[^)\s\"']*)?"
+        re.escape(origin) + r"/files/tools/([0-9a-f-]{36})\.[A-Za-z0-9]+(?:\?[A-Za-z0-9=&%._~+/-]*)?"
     )
 
 
@@ -38,8 +38,13 @@ def rewrite_file_links(text: str, origin: str, cid: str, mid: str) -> str:
 
 
 def _is_sensitive_key(key: str) -> bool:
-    words = {w.lower() for w in re.split(r"[^A-Za-z0-9]+", _CAMEL.sub("_", key)) if w}
-    return bool(words & _SENSITIVE_WORDS)
+    words = [w.lower() for w in re.split(r"[^A-Za-z0-9]+", _CAMEL.sub("_", key)) if w]
+    for w in words:
+        if w == "tokens":
+            continue
+        if "apikey" in w or w in _SENSITIVE_WORDS or (w.endswith("s") and w[:-1] in _SENSITIVE_WORDS):
+            return True
+    return False
 
 
 def _redact_keys(value: Any) -> Any:
@@ -50,6 +55,8 @@ def _redact_keys(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [_redact_keys(v) for v in value]
+    if isinstance(value, str):
+        return _redact_text(value)
     return value
 
 
@@ -69,7 +76,7 @@ def clean_outputs(outputs: dict | None, origin: str, cid: str, mid: str) -> dict
             continue
         value = _redact_keys(value)
         text = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
-        text = _redact_text(rewrite_file_links(text, origin, cid, mid))
+        text = rewrite_file_links(text, origin, cid, mid)
         if len(text) > MAX_FIELD_CHARS:
             text = text[:MAX_FIELD_CHARS] + TRUNCATED_SUFFIX
         result[key] = text
