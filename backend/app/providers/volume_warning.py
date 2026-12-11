@@ -6,7 +6,8 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import Engine, func, select
 from sqlalchemy.dialects.sqlite import insert
 
-from app.analytics.volume_warning import LOOKBACK_DAYS, MODEL_VERSION, RULE_VERSION, analyse, anomaly
+from app.analytics.volume_warning import (HORIZON, LOOKBACK_DAYS, MODEL_VERSION, RULE_VERSION, analyse, anomaly,
+                                         available_mem_threshold, complete_mem_threshold, mem_threshold, season_year)
 from app.core.filters import Filters
 from app.dicts.repo import list_pathogens
 from app.dicts.volume_keywords import DICTIONARY_VERSION, KEYWORD_CATEGORY, KEYWORD_DICTIONARY, KEYWORD_OPTIONS
@@ -156,7 +157,7 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
         totals = {name: counts for name, counts in totals.items() if name == selected_keyword}
     if include_history:
         signature = json.dumps({"series": totals, "keyword_options": keyword_options, "keyword": selected_keyword,
-                                "query_version": 4, "dictionary_version": DICTIONARY_VERSION, "explicit_range": explicit_range,
+                                "query_version": 6, "horizon": HORIZON, "dictionary_version": DICTIONARY_VERSION, "explicit_range": explicit_range,
                                 "country": filters.country, "province": filters.province,
                                 "pathogens": sorted(filters.pathogens), "start": start.isoformat(),
                                 "end": end.isoformat(), "today": today.isoformat(),
@@ -173,6 +174,15 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
         cursor = max(training_start, date.fromisoformat(dates[0]))
         continuous = []
         complete_date = None
+        thresholds = {}
+
+        def threshold_for(day):
+            year = season_year(day)
+            if year not in thresholds:
+                thresholds[year] = complete_mem_threshold(counts, day)
+            reference = thresholds[year]
+            return reference if len(reference["thresholds"]) == 4 else available_mem_threshold(counts, day, reference)
+
         while cursor <= end:
             day = cursor.isoformat()
             value = counts.get(day)
@@ -183,7 +193,8 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
                 else:
                     continuous.append(value)
                     complete_date = day
-            state = anomaly(continuous) if include_history and value is not None and not partial else None
+            state = (anomaly(continuous, threshold_for(cursor))
+                     if include_history and cursor >= start and value is not None and not partial else None)
             if include_history and cursor >= start:
                 history.append({"date": day, "value": value, "partial": partial,
                                 "weekly_value": state["weekly_value"] if state else None,
@@ -192,10 +203,13 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
                                 "weekly_growth": state["weekly_growth"] if state else None,
                                 "baseline": state["baseline"] if state else None,
                                 "alert_threshold": state["alert_threshold"] if state else None,
+                                "warning_grade": state["warning_grade"] if state else None,
+                                "thresholds": state["thresholds"] if state else [],
                                 "level": state["level"] if state else "insufficient"})
             cursor += timedelta(days=1)
         offset = 1 if explicit_range and end == today else 0
-        result = analyse(continuous, 7 + offset)
+        origin = date.fromisoformat(complete_date) if complete_date else end
+        result = analyse(continuous, threshold_for(origin), HORIZON + offset)
         last_complete = next((point for point in reversed(history) if not point["partial"] and point["value"] is not None), None)
         stale_days = (today - date.fromisoformat(complete_date)).days if complete_date else None
         stale = stale_days is None or stale_days > 2
@@ -215,13 +229,13 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
         return {"items": items}
     created = datetime.now(timezone.utc).isoformat()
     data = {"run_id": run_id, "generated_at": created, "data_as_of": max((day for counts in totals.values() for day in counts), default=None),
-            "country": filters.country, "province": filters.province, "granularity": "day", "horizon": 7, "warning_window": "rolling_7_days", "threshold_unit": "count_per_7_days",
+            "country": filters.country, "province": filters.province, "granularity": "day", "horizon": HORIZON, "warning_window": "rolling_7_days", "threshold_unit": "count_per_7_days",
             "query_start": start.isoformat(), "query_end": end.isoformat(), "keyword_options": keyword_options,
             "keyword_dictionary": list(KEYWORD_DICTIONARY), "dictionary_version": DICTIONARY_VERSION,
             "model_version": MODEL_VERSION, "rule_version": RULE_VERSION, "items": items,
             "interval_label": "滚动回测绝对误差的经验90%分位误差带（非已校准覆盖率）",
             "alert_count": sum(item["level"] == "alert" and not item["stale"] for item in items),
-            "watch_count": sum(item["level"] == "watch" and not item["stale"] for item in items)}
+            "watch_count": 0}
     with write_transaction(engine) as conn:
         inserted = conn.execute(insert(volume_warning_run).values(
             id=run_id, created_at=created, data_as_of=data["data_as_of"], model_version=MODEL_VERSION,
@@ -234,7 +248,7 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
             alerts = [{"run_id": run_id, "keyword": item["keyword"], "stat_date": item["current_date"],
                        "level": item["level"], "actual_count": item["weekly_value"], "baseline": item["baseline"],
                        "watch_threshold": item["watch_threshold"], "alert_threshold": item["alert_threshold"],
-                       "reason": item["reason"]} for item in items if item["level"] in ("watch", "alert")]
+                       "reason": item["reason"]} for item in items if item["level"] == "alert"]
             if forecasts:
                 conn.execute(volume_warning_forecast.insert(), forecasts)
             if alerts:

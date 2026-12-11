@@ -1,19 +1,15 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-// import { defineAsyncComponent } from 'vue'
 import VolumeWarningView from './VolumeWarningView.vue'
 
-// const ClinicalWarningView = defineAsyncComponent(() => import('./ClinicalWarningView.vue'))
 const tab = ref('volume')
 </script>
 
 <template>
   <div class="warning-tabs" role="tablist" aria-label="预测数据类型">
     <button id="volume-tab" role="tab" :aria-selected="tab === 'volume'" aria-controls="volume-panel" @click="tab = 'volume'">声量监测与预测</button>
-    <!-- <button id="clinical-tab" role="tab" :aria-selected="tab === 'clinical'" aria-controls="clinical-panel" @click="tab = 'clinical'">阳性率历史参考</button> -->
   </div>
   <div v-if="tab === 'volume'" id="volume-panel" role="tabpanel" aria-labelledby="volume-tab"><VolumeWarningView /></div>
-  <!-- <div v-else id="clinical-panel" role="tabpanel" aria-labelledby="clinical-tab"><ClinicalWarningView /></div> -->
 </template>
 
 <style scoped>
