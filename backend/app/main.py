@@ -2,6 +2,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 
+import httpx
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 
@@ -12,6 +13,9 @@ from app.api import overview as overview_api
 from app.core.config import Settings
 from app.dicts.seed import SEEDS_DIR, seed_dicts
 from app.dify.auth import LoginLimiter
+from app.dify.client import DifyClient
+from app.dify.runner import FileUrlCache
+from app.dify.store import make_agent_engine
 from app.providers.volume import MockVolumeProvider
 from app.store.db import init_schema, make_engine
 from app.sync.runner import cache_is_empty, run_sync
@@ -37,11 +41,15 @@ def _start_scheduler(app: FastAPI) -> BackgroundScheduler:
     return sched
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, dify_transport: httpx.AsyncBaseTransport | None = None
+) -> FastAPI:
     settings = settings or Settings()
     engine = make_engine(settings.local_db_path)
     init_schema(engine)
     seed_dicts(engine, SEEDS_DIR)
+
+    dify = DifyClient(settings.dify_base_url, settings.dify_api_key, settings.dify_user, transport=dify_transport)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -51,11 +59,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if sched:
                 sched.shutdown(wait=False)
+            await dify.aclose()
 
     app = FastAPI(title="舆情多智能体研判平台", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
     app.state.volume = MockVolumeProvider(engine)
+    app.state.dify = dify
+    app.state.agent_engine = make_agent_engine(settings.agent_db_path)
+    app.state.file_cache = FileUrlCache()
+    app.state.agent_tasks = set()
+    app.state.params_cache = None
     app.state.login_limiter = LoginLimiter()
     app.state.session_secret = settings.agent_session_secret or secrets.token_hex(32)
     app.include_router(agent_api.auth_router)

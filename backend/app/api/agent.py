@@ -1,8 +1,14 @@
 import hmac
+import json
+import re
 import time
+from typing import Literal
+from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from app.api.deps import get_as_of
 from app.core.envelope import envelope
@@ -15,6 +21,14 @@ from app.dify.auth import (
     sign_session,
     verify_session,
 )
+from app.dify.client import DifyClient, DifyError
+from app.dify.runner import start_chat
+from app.dify.sanitize import map_files, rewrite_file_links
+from app.dify.store import first_queries, load_traces
+
+PARAMS_TTL_S = 600
+FILE_LOOKUP_MAX_PAGES = 10
+_UUID = re.compile(r"^[0-9a-f-]{36}$")
 
 auth_router = APIRouter(prefix="/api/agent", tags=["agent"])
 router = APIRouter(prefix="/api/agent", tags=["agent"], dependencies=[Depends(require_agent_access)])
@@ -60,7 +74,188 @@ def logout(request: Request, response: Response):
     return envelope({"ok": True}, source="real", as_of=get_as_of(state.engine, state.settings))
 
 
-@router.get("/ping")
-def ping():
-    # Temporary, removed in Task 7.
+def get_dify(request: Request) -> DifyClient:
+    dify: DifyClient = request.app.state.dify
+    if not dify.configured:
+        raise HTTPException(503, "未配置 Dify")
+    return dify
+
+
+def _env(request: Request, data):
+    state = request.app.state
+    return envelope(data, source="real", as_of=get_as_of(state.engine, state.settings))
+
+
+def _check_ids(*values: str, detail: str = "资源不存在") -> None:
+    # 这些 id 来自浏览器并会拼进上游路径，必须是 UUID 形状
+    if not all(_UUID.match(v) for v in values):
+        raise HTTPException(404, detail)
+
+
+def _http_error(e: DifyError) -> HTTPException:
+    return HTTPException(e.status if e.status in (400, 404) else 502, f"Dify：{e.message}")
+
+
+async def _call(coro):
+    try:
+        return await coro
+    except DifyError as e:
+        raise _http_error(e) from e
+
+
+class ChatBody(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+    conversation_id: str | None = None
+
+
+class StopBody(BaseModel):
+    task_id: str
+
+
+class FeedbackBody(BaseModel):
+    rating: Literal["like", "dislike"] | None = None
+    content: str | None = None
+
+
+@router.get("/parameters")
+async def parameters(request: Request, dify: DifyClient = Depends(get_dify)):
+    state = request.app.state
+    cached = state.params_cache
+    if cached is None or time.monotonic() - cached[0] > PARAMS_TTL_S:
+        raw = await _call(dify.parameters())
+        data = {
+            "opening_statement": raw.get("opening_statement") or "",
+            "suggested_questions": raw.get("suggested_questions") or [],
+        }
+        state.params_cache = cached = (time.monotonic(), data)
+    return _env(request, cached[1])
+
+
+@router.get("/conversations")
+async def conversations(
+    request: Request,
+    last_id: str | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    dify: DifyClient = Depends(get_dify),
+):
+    if last_id:
+        _check_ids(last_id)
+    page = await _call(dify.conversations(last_id, limit))
+    rows = page.get("data") or []
+    queries = first_queries(request.app.state.agent_engine, [r["id"] for r in rows])
+    items = [
+        {"id": r["id"], "name": (r.get("name") or "").strip() or queries.get(r["id"]) or "新对话",
+         "updated_at": r.get("updated_at")}
+        for r in rows
+    ]
+    return _env(request, {"items": items, "has_more": bool(page.get("has_more"))})
+
+
+@router.get("/conversations/{cid}/messages")
+async def conversation_messages(cid: str, request: Request, dify: DifyClient = Depends(get_dify)):
+    _check_ids(cid)
+    rows = sorted((await _call(dify.messages(cid))).get("data") or [], key=lambda m: m.get("created_at") or 0)
+    traces = load_traces(request.app.state.agent_engine, [m["id"] for m in rows])
+    items = [
+        {
+            "id": m["id"],
+            "query": m.get("query") or "",
+            "answer": rewrite_file_links(m.get("answer") or "", dify.origin, cid, m["id"]),
+            "files": map_files(m.get("message_files"), cid, m["id"]),
+            "feedback": (m.get("feedback") or {}).get("rating"),
+            "created_at": m.get("created_at"),
+            "trace": traces.get(m["id"]),
+        }
+        for m in rows
+    ]
+    return _env(request, {"items": items})
+
+
+@router.post("/chat")
+async def chat(body: ChatBody, request: Request, dify: DifyClient = Depends(get_dify)):
+    state = request.app.state
+    if body.conversation_id:
+        _check_ids(body.conversation_id)
+    queue = start_chat(dify, state.agent_engine, state.file_cache, state.agent_tasks,
+                       body.query, body.conversation_id)
+
+    async def events():
+        # 客户端断开时这里只是停止；后台任务继续跑完并保存执行过程
+        while (item := await queue.get()) is not None:
+            name, data = item
+            yield f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/stop")
+async def stop(body: StopBody, dify: DifyClient = Depends(get_dify)):
+    await _call(dify.stop(body.task_id))
     return {"ok": True}
+
+
+@router.post("/messages/{mid}/feedback")
+async def feedback(mid: str, body: FeedbackBody, dify: DifyClient = Depends(get_dify)):
+    _check_ids(mid)
+    await _call(dify.feedback(mid, body.rating, body.content))
+    return {"ok": True}
+
+
+def _same_origin(dify: DifyClient, url: str) -> bool:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}" == dify.origin
+
+
+async def _find_in_history(dify: DifyClient, cid: str, mid: str, file_id: str) -> tuple[str, str] | None:
+    first_id = None
+    for _ in range(FILE_LOOKUP_MAX_PAGES):
+        page = await dify.messages(cid, first_id)
+        rows = sorted(page.get("data") or [], key=lambda m: m.get("created_at") or 0)
+        for m in rows:
+            if m.get("id") == mid:
+                for f in m.get("message_files") or []:
+                    if f.get("upload_file_id") == file_id and f.get("url"):
+                        return f["url"], f.get("filename") or ""
+                return None
+        if not page.get("has_more") or not rows:
+            return None
+        first_id = rows[0]["id"]
+    return None
+
+
+@router.get("/files/{cid}/{mid}/{file_id}")
+async def download_file(cid: str, mid: str, file_id: str, request: Request, dify: DifyClient = Depends(get_dify)):
+    _check_ids(cid, mid, file_id, detail="文件不存在")
+    cache = request.app.state.file_cache
+    resp = None
+    filename = ""
+    try:
+        cached = cache.get(file_id)
+        if cached:
+            url, filename = cached
+            try:
+                if _same_origin(dify, url):
+                    resp = await dify.open_file(url)
+            except DifyError as e:
+                if e.status not in (403, 404):
+                    raise
+            if resp is None:
+                cache.drop(file_id)
+        if resp is None:
+            found = await _find_in_history(dify, cid, mid, file_id)
+            if not found or not _same_origin(dify, found[0]):
+                raise HTTPException(404, "文件不存在")
+            url, filename = found
+            cache.put(file_id, url, filename)
+            resp = await dify.open_file(url)
+    except DifyError as e:
+        raise _http_error(e) from e
+    content_type = resp.headers.get("content-type", "application/octet-stream")
+    if content_type.startswith("image/"):
+        disposition = "inline"
+    else:
+        name = filename or urlsplit(url).path.rsplit("/", 1)[-1]
+        disposition = f"attachment; filename*=UTF-8''{quote(name)}"
+    return StreamingResponse(resp.aiter_bytes(), media_type=content_type,
+                             headers={"Content-Disposition": disposition}, background=BackgroundTask(resp.aclose))
