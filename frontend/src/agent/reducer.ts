@@ -25,10 +25,14 @@ export function newTurn(query: string): UiTurn {
   }
 }
 
+/** 历史消息转成一轮；有执行过程记录时按记录还原已停止、失败，没有记录的按成功显示。 */
 export function turnFromMessage(m: AgentMessage): UiTurn {
+  const s = m.trace?.status
+  const status = s === 'stopped' || s === 'failed' ? s : 'succeeded'
   return {
     key: m.id, id: m.id, query: m.query, answer: m.answer, files: m.files, feedback: m.feedback,
-    status: 'succeeded', error: null, taskId: null, trace: m.trace, progress: null, startedAt: m.created_at * 1000,
+    status, error: status === 'failed' ? '运行失败' : null, taskId: null, trace: m.trace, progress: null,
+    startedAt: m.created_at * 1000,
   }
 }
 

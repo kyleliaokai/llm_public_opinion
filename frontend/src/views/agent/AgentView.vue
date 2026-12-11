@@ -231,6 +231,9 @@ async function openConv(id: string) {
     if (last) scrollToTurn(last.key)
   } catch (e) {
     if (seq !== openSeq) return
+    // 没加载出来就不算打开：不高亮、再点会重试，追问也不会发进看不见的对话。
+    // 401 同样清掉，重新输入访问码后回到新对话，由专家再点一次。
+    activeCid.value = null
     if (isUnauthorized(e)) lock()
     else ElMessage.error(`打开对话失败：${errorText(e)}`)
   } finally {
@@ -323,7 +326,7 @@ onBeforeUnmount(() => {
 
       <div class="composer">
         <textarea
-          v-model="input" rows="2" placeholder="输入问题，Enter 发送，Shift + Enter 换行"
+          v-model="input" rows="2" maxlength="2000" placeholder="输入问题，Enter 发送，Shift + Enter 换行"
           @keydown.enter.exact="onEnter"
         ></textarea>
         <button v-if="running" class="send stop" :disabled="stopping" @click="stop">{{ stopping ? '正在停止…' : '停止' }}</button>

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { newTurn, turnFromMessage, applyChatEvent } from '../reducer'
-import type { AgentFile, AgentMessage } from '@/api/agent'
+import type { AgentFile, AgentMessage, Trace } from '@/api/agent'
 import { node } from './helpers'
 
 const FILE: AgentFile = { id: 'f', filename: 'a.docx', type: 'document', mime_type: 'x', size: 1, url: '/api/agent/files/c/m/f' }
@@ -31,5 +31,17 @@ describe('reducer', () => {
     const m: AgentMessage = { id: 'm', query: 'q', answer: 'a', files: [], feedback: null, created_at: 1, trace: null }
     const t = turnFromMessage(m)
     expect([t.trace, t.status, t.id]).toEqual([null, 'succeeded', 'm'])
+  })
+  it('history turns take their status from the stored trace', () => {
+    const trace = (status: Trace['status']): Trace => ({
+      message_id: 'm', conversation_id: 'c', workflow_run_id: 'w', query: 'q', status,
+      elapsed_s: 1, total_tokens: 0, nodes: [], created_at: '',
+    })
+    const m = (tr: Trace | null): AgentMessage => ({ id: 'm', query: 'q', answer: '', files: [], feedback: null, created_at: 1, trace: tr })
+    const pick = (t: ReturnType<typeof turnFromMessage>) => [t.status, t.error]
+    expect(pick(turnFromMessage(m(trace('stopped'))))).toEqual(['stopped', null])
+    expect(pick(turnFromMessage(m(trace('failed'))))).toEqual(['failed', '运行失败'])
+    expect(pick(turnFromMessage(m(trace('succeeded'))))).toEqual(['succeeded', null])
+    expect(pick(turnFromMessage(m(null)))).toEqual(['succeeded', null])
   })
 })

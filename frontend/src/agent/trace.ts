@@ -8,11 +8,11 @@ export function mergeNode(nodes: TraceNode[], n: TraceNode): TraceNode[] {
   return next
 }
 
+// 与设计 §5.6 的对照表一致；表外的类型直接显示原值
 const LABELS: Record<string, string> = {
-  start: '开始', end: '结束', answer: '回答', llm: '大模型', 'http-request': '接口',
-  code: '代码', 'if-else': '条件', 'knowledge-retrieval': '知识检索', 'template-transform': '模板',
-  'question-classifier': '问题分类', 'variable-aggregator': '变量聚合', 'parameter-extractor': '参数提取',
-  iteration: '迭代', loop: '循环', tool: '工具', 'assigner': '变量赋值',
+  llm: '大模型', code: '代码', 'http-request': '接口', 'if-else': '条件',
+  assigner: '变量', 'variable-assigner': '变量',
+  answer: '回复', start: '开始', 'knowledge-retrieval': '知识检索',
 }
 
 export function typeLabel(t: string): string {
