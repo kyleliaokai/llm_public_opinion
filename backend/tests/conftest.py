@@ -65,8 +65,24 @@ def last_sync_log(engine):
 
 
 @pytest.fixture
-def client(synced_engine):
+def client(synced_engine, tmp_path):
     path = synced_engine.url.database
-    app = create_app(Settings(sync_enabled=False, local_db_path=path))
+    app = create_app(
+        Settings(
+            sync_enabled=False,
+            local_db_path=path,
+            agent_db_path=str(tmp_path / "agent.db"),
+            dify_base_url="",
+            dify_api_key="",
+            dify_user="test",
+            agent_access_code="",
+            agent_session_secret="",
+        )
+    )
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
