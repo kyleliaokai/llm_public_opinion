@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.dify.store import save_trace
+from app.dify.store import load_traces, save_trace
 from app.main import create_app
 from tests.dify_fixtures import BASE_URL, FIXTURES, FakeDify
 
@@ -235,4 +235,46 @@ def test_ids_with_trailing_newline_are_4xx_not_500(api):
     assert c.get(f"/api/agent/conversations/{CID}%0A/messages").status_code == 404
     assert c.post(f"/api/agent/messages/{MID}%0A/feedback", json={"rating": "like"}).status_code == 404
     assert c.get(f"/api/agent/conversations?last_id={CID}%0A").status_code == 404
+    assert not fake.calls
+
+
+OTHER_CID = "22222222-2222-2222-2222-222222222222"
+
+
+def _save(c, cid, mid):
+    save_trace(c.app.state.agent_engine, {"message_id": mid, "conversation_id": cid, "query": "q",
+                                          "status": "succeeded", "created_at": "2026-01-01"})
+
+
+def test_delete_conversation_forwards_and_drops_its_local_traces(api):
+    c, fake = api
+    _save(c, CID, "m1")
+    _save(c, OTHER_CID, "m2")
+    r = c.delete(f"/api/agent/conversations/{CID}")
+    assert r.status_code == 200 and r.json()["data"] == {"ok": True}
+    assert fake.calls[-1].method == "DELETE" and fake.calls[-1].url.path == f"/v1/conversations/{CID}"
+    assert set(load_traces(c.app.state.agent_engine, ["m1", "m2"])) == {"m2"}
+
+
+def test_delete_conversation_already_gone_counts_as_deleted(api):
+    c, fake = api
+    fake.delete_status = 404
+    _save(c, CID, "m1")
+    assert c.delete(f"/api/agent/conversations/{CID}").status_code == 200
+    assert load_traces(c.app.state.agent_engine, ["m1"]) == {}
+
+
+def test_delete_conversation_dify_failure_keeps_local_traces(api):
+    c, fake = api
+    fake.delete_status = 500
+    _save(c, CID, "m1")
+    r = c.delete(f"/api/agent/conversations/{CID}")
+    assert r.status_code == 502 and r.json()["detail"].startswith("Dify：")
+    assert set(load_traces(c.app.state.agent_engine, ["m1"])) == {"m1"}
+
+
+def test_delete_conversation_rejects_non_uuid_ids(api):
+    c, fake = api
+    assert c.delete("/api/agent/conversations/not-a-uuid").status_code == 404
+    assert c.delete(f"/api/agent/conversations/{CID}%0A").status_code == 404
     assert not fake.calls

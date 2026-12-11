@@ -103,6 +103,9 @@ class DifyClient:
         except httpx.HTTPError as e:
             raise _unreachable(e) from e
 
+    async def delete_conversation(self, conversation_id: str) -> None:
+        await self._json("DELETE", f"/conversations/{conversation_id}", body={"user": self.user})
+
     async def stop(self, task_id: str) -> None:
         await self._json("POST", f"/chat-messages/{task_id}/stop", body={"user": self.user})
 

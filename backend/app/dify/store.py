@@ -2,7 +2,7 @@
 
 import json
 
-from sqlalchemy import Column, Engine, Float, Integer, MetaData, String, Table, Text, select
+from sqlalchemy import Column, Engine, Float, Integer, MetaData, String, Table, Text, delete, select
 from sqlalchemy.dialects.sqlite import insert
 
 from app.store.db import make_engine
@@ -72,3 +72,8 @@ def first_queries(engine: Engine, conversation_ids: list[str]) -> dict[str, str]
         ).all()
     # 按 created_at 倒序遍历，后写入的覆盖先写入的，最终留下最早的一条
     return {cid: q for cid, q in rows}
+
+
+def delete_traces(engine: Engine, conversation_id: str) -> None:
+    with engine.begin() as c:
+        c.execute(delete(agent_trace).where(agent_trace.c.conversation_id == conversation_id))

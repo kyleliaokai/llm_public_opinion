@@ -44,6 +44,9 @@ export const agentApi = {
     apiRequest<{ items: Conversation[]; has_more: boolean }>(buildUrl(`${BASE}/conversations`, { last_id: lastId })),
   messages: (cid: string) =>
     apiRequest<{ items: AgentMessage[] }>(`${BASE}/conversations/${encodeURIComponent(cid)}/messages`),
+  // 所有专家共用同一份对话记录，删除对所有人生效
+  deleteConversation: (cid: string) =>
+    apiRequest<{ ok: boolean }>(`${BASE}/conversations/${encodeURIComponent(cid)}`, { method: 'DELETE' }),
   stop: (taskId: string) => apiPost<{ ok: boolean }>(`${BASE}/stop`, { task_id: taskId }),
   feedback: (mid: string, rating: 'like' | 'dislike' | null, content?: string) =>
     apiPost<{ ok: boolean }>(`${BASE}/messages/${encodeURIComponent(mid)}/feedback`, { rating, content }),

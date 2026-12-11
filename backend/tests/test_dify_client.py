@@ -94,6 +94,15 @@ async def test_stop_and_feedback_bodies():
     assert json.loads(fake.calls[-1].content) == {"rating": "dislike", "user": "u", "content": "表格缺列"}
 
 
+async def test_delete_conversation_sends_user_and_accepts_empty_204():
+    fake = FakeDify()
+    c = DifyClient(BASE_URL, "k", "u", fake.transport)
+    await c.delete_conversation("c1")
+    req = fake.calls[-1]
+    assert req.method == "DELETE" and req.url.path == "/v1/conversations/c1"
+    assert json.loads(req.content) == {"user": "u"} and req.headers["authorization"] == "Bearer k"
+
+
 async def test_configured_and_origin():
     assert DifyClient(BASE_URL, "k", "u").configured
     assert not DifyClient("", "k", "u").configured

@@ -48,6 +48,7 @@ def test_status_and_gate(c):
     assert c.get("/api/agent/auth").json()["data"] == {"required": True, "ok": False}
     assert c.get("/api/agent/parameters").status_code == 401
     assert c.get("/api/agent/parameters").json()["detail"] == "需要访问码"
+    assert c.delete("/api/agent/conversations/648a0831-9f7d-42f4-9f57-3719798a78e5").status_code == 401
 
 
 def test_login_sets_cookie_then_access(c):

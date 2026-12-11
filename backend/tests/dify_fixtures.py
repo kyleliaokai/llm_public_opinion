@@ -35,6 +35,8 @@ class FakeDify:
         self.calls: list[httpx.Request] = []
         # 按签名链接的 sign 参数指定文件状态码，默认 200
         self.file_status: dict[str, int] = {}
+        # 删除对话接口返回的状态码；204 为空响应，其余带 Dify 错误体
+        self.delete_status = 204
         messages = json.loads((FIXTURES / "messages.json").read_text(encoding="utf-8"))
         self.conversations_page: dict = {
             "limit": 20,
@@ -67,6 +69,10 @@ class FakeDify:
             )
         if method == "GET" and path == "/v1/conversations":
             return httpx.Response(200, json=self.conversations_page)
+        if method == "DELETE" and path.startswith("/v1/conversations/"):
+            if self.delete_status == 204:
+                return httpx.Response(204)
+            return httpx.Response(self.delete_status, json={"message": "Conversation Not Exists."})
         if method == "GET" and path == "/v1/messages":
             page = self.messages_pages[min(self._messages_served, len(self.messages_pages) - 1)]
             self._messages_served += 1

@@ -31,9 +31,11 @@ const input = ref('')
 const loadingMsgs = ref(false)
 const loadingMore = ref(false)
 const stopping = ref(false)
+const deletingId = ref<string | null>(null)
 const scroller = ref<HTMLDivElement>()
 
 const running = computed(() => controller.value !== null)
+const lockedId = computed(() => (running.value ? activeCid.value : null)) // 正在运行的对话不能删
 const selectedTurn = computed(() => turns.value.find((t) => t.key === selectedKey.value) ?? turns.value.at(-1) ?? null)
 const openingHtml = computed(() => renderAnswer(opening.value, []))
 
@@ -241,6 +243,23 @@ async function openConv(id: string) {
   }
 }
 
+/** 删除对话（Dify 里所有人共用的那份）；删的是正在看的对话时回到新对话。 */
+async function removeConv(id: string) {
+  if (deletingId.value || id === lockedId.value) return
+  deletingId.value = id
+  try {
+    await agentApi.deleteConversation(id)
+    convs.value = convs.value.filter((c) => c.id !== id)
+    if (activeCid.value === id) newChat()
+    ElMessage.success('已删除对话')
+  } catch (e) {
+    if (isUnauthorized(e)) lock()
+    else ElMessage.error(`删除失败：${errorText(e)}`)
+  } finally {
+    deletingId.value = null
+  }
+}
+
 function newChat() {
   detach()
   openSeq++
@@ -301,7 +320,8 @@ onBeforeUnmount(() => {
   <div v-else class="agent">
     <ConversationList
       :items="convs" :active-id="activeCid" :has-more="hasMore" :status="status"
-      @new="newChat" @open="openConv" @more="loadMore"
+      :locked-id="lockedId" :deleting-id="deletingId"
+      @new="newChat" @open="openConv" @more="loadMore" @remove="removeConv"
     />
 
     <section class="chat">

@@ -25,7 +25,7 @@ from app.dify.auth import (
 from app.dify.client import DifyClient, DifyError
 from app.dify.runner import start_chat
 from app.dify.sanitize import map_files, rewrite_file_links
-from app.dify.store import first_queries, load_traces
+from app.dify.store import delete_traces, first_queries, load_traces
 
 PARAMS_TTL_S = 600
 FILE_LOOKUP_MAX_PAGES = 10
@@ -171,6 +171,19 @@ async def conversation_messages(cid: str, request: Request, dify: DifyClient = D
         for m in rows
     ]
     return _env(request, {"items": items})
+
+
+@router.delete("/conversations/{cid}")
+async def delete_conversation(cid: str, request: Request, dify: DifyClient = Depends(get_dify)):
+    # 所有专家共用同一个 Dify 用户，删除对所有人生效
+    _check_ids(cid)
+    try:
+        await dify.delete_conversation(cid)
+    except DifyError as e:
+        if e.status != 404:  # 404：已被别人删掉，按删除成功处理
+            raise _http_error(e) from e
+    await run_in_threadpool(delete_traces, request.app.state.agent_engine, cid)
+    return _env(request, {"ok": True})
 
 
 @router.post("/chat")
