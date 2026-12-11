@@ -55,22 +55,24 @@ pnpm dev                       # http://localhost:5173
 
 `/agent` 通过后端 `/api/agent/*` 接口接入真实 Dify Chatflow，浏览器不会接触 Dify 地址和密钥。以下配置写在仓库根目录 `.env`（不入库，模板见 `.env.example`）：
 
-| 配置项 | 含义 |
-|---|---|
-| `DIFY_BASE_URL` | Dify Chatflow 的接口地址（带 `/v1`）。未配置时 `/api/agent/*` 返回 503「未配置 Dify」 |
-| `DIFY_API_KEY` | Dify 应用密钥，仅后端使用 |
-| `DIFY_USER` | 调用 Dify 时使用的用户标识，默认 `yuqing-platform` |
-| `AGENT_DB_PATH` | 智能体本地库路径，默认 `backend/agent.db` |
-| `AGENT_ACCESS_CODE` | 访问码。留空表示不校验；外网部署必须设置 |
-| `AGENT_SESSION_SECRET` | 访问码通过后签发会话凭据的密钥；外网部署必须设置 |
+| 配置项 | 含义 | 默认值 |
+|---|---|---|
+| `DIFY_BASE_URL` | Dify Chatflow 的接口地址（带 `/v1`）。和 `DIFY_API_KEY` 任一未配置时，`/api/agent/*` 返回 503「未配置 Dify」 | 空 |
+| `DIFY_API_KEY` | Dify 应用密钥，仅后端使用 | 空 |
+| `DIFY_USER` | 调用 Dify 时使用的统一用户标识，所有专家共用同一份对话历史 | `yuqing-platform` |
+| `AGENT_DB_PATH` | 执行过程存储文件（SQLite） | `backend/agent.db` |
+| `AGENT_ACCESS_CODE` | 访问码。留空表示不校验，只适合本机开发；外网部署必须设置。修改并重启后端后，之前发出的访问凭证全部失效，专家需要输入新访问码 | 空 |
+| `AGENT_SESSION_SECRET` | 访问凭证的签名密钥；外网部署必须设置。留空时每次启动随机生成，后端重启后专家需要重新输入访问码 | 空 |
 
-`backend/agent.db` 是本地 SQLite，保存对话列表、执行过程等，供左栏历史与刷新后回看使用，不入库，可随时删除重建。
+`backend/agent.db` 是本地 SQLite，保存每次运行的执行过程（右栏「执行过程」），以及每个对话的第一条问题（Dify 还没起名时用作左栏的对话名）。对话列表和消息本身存在 Dify 里，不在这个文件中。它不入库；删除后所有执行过程记录随之丢失：历史回答的右栏显示没有执行过程记录，已停止或失败的历史回答也不再标注。
 
 ### 外网部署要求
 
 - 必须走 HTTPS。
-- 必须设置 `AGENT_ACCESS_CODE` 和 `AGENT_SESSION_SECRET`。
+- 必须设置 `AGENT_ACCESS_CODE` 和 `AGENT_SESSION_SECRET`。访问码要用足够长的随机串（例如 `openssl rand -base64 24` 的输出）：输错锁定是按 IP 计的，换 IP 就能继续尝试，只能靠访问码本身足够难猜。
+- 后端只运行一个 uvicorn 进程（不要加 `--workers`）：登录限流计数、文件链接缓存和留空时随机生成的签名密钥都只存在于单个进程的内存里。
 - 反向代理对 `/api/agent/chat` 设置 `proxy_buffering off`（否则流式输出会被攒到最后），读超时不少于 300 秒。
+- Dify 侧 `FILES_URL`（Dify 生成文件签名链接用的地址）的协议、主机和端口必须与 `DIFY_BASE_URL` 一致，否则回答里的图片和文件链接不会被改写成本系统的下载地址，下载会返回 404。
 - 登录限流按 `X-Forwarded-For` **最右侧**一段计数，因此：后端前面必须有且仅有一层反向代理；该代理要把客户端 IP 追加到 `X-Forwarded-For`，并设置 `X-Forwarded-Proto`；后端端口不得直接对外暴露，否则调用方可伪造该头绕过限流。
 
 Nginx 示例（域名、证书、端口均为占位）：
@@ -79,6 +81,9 @@ Nginx 示例（域名、证书、端口均为占位）：
 server {
     listen 443 ssl;
     server_name your-domain.example;
+    # 证书路径为占位，换成实际签发的证书和私钥
+    ssl_certificate     /path/to/your-domain.example.fullchain.pem;
+    ssl_certificate_key /path/to/your-domain.example.key.pem;
 
     location /api/agent/chat {
         proxy_pass http://127.0.0.1:8000;
