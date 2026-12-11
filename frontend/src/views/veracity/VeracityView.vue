@@ -22,13 +22,21 @@ const tab = ref<'veracity' | 'clues'>('veracity')
 const veracityEnabled = () => tab.value === 'veracity'
 const cluesEnabled = () => tab.value === 'clues'
 const stats = useAsync((signal) => getVeracitySummary(filters.params(), signal), () => filters.params(),
-  { datasets: ['veracity'], enabled: veracityEnabled }, { enabled: veracityEnabled, debounceMs: 150 })
+  { datasets: ['veracity'], enabled: veracityEnabled }, { enabled: veracityEnabled })
 const emptySummary: VeracitySummary = {
   sum: { total: 0, true: 0, false: 0, uncertain: 0, unknown: 0 }, daily: [], platforms: [], pathogens: [],
   completed_days: 0, expected_days: 0, complete: false,
 }
 const S = computed(() => stats.data.value ?? emptySummary)
 const hasStats = computed(() => S.value.completed_days > 0)
+const canShowPublished = computed(() => !!S.value.coverage_end && !S.value.completed_days && !S.value.stale)
+function showPublished() {
+  const end = S.value.coverage_end
+  if (end) {
+    const start = addDays(end, -29)
+    filters.setCustom(S.value.coverage_start && start < S.value.coverage_start ? S.value.coverage_start : start, end)
+  }
+}
 const share = (n: number) => S.value.sum.total ? n / S.value.sum.total : 0
 const order: Label[] = ['true', 'uncertain', 'false']
 const labelNames: Record<VeracityLabel, string> = { ...LABEL_NAME, unknown: '未分类' }
@@ -63,7 +71,7 @@ async function loadSamples(signal: AbortSignal) {
     () => request === sampleRequest && !signal.aborted, '样本')
 }
 const samples = useAsync(loadSamples, () => [filters.params(), labelFilter.value, cursors.value],
-  undefined, { enabled: veracityEnabled, debounceMs: 150 })
+  { datasets: ['domestic', 'overseas', 'veracity'], enabled: veracityEnabled }, { enabled: veracityEnabled })
 const shownSamples = computed(() => samples.data.value?.items ?? [])
 function nextPage() {
   const cursor = samples.data.value?.next_cursor
@@ -77,7 +85,7 @@ function previousPage() {
 const emptySymptoms: SymptomData = { symptoms: [], provinces: [], cells: [], completed_days: 0,
   expected_days: 0, available_cells: 0, missing_cells: 0, invalid_cells: 0, reason: null }
 const symptoms = useAsync((signal) => getSymptoms(filters.params(), signal), () => filters.params(),
-  { datasets: ['daily_count'], enabled: cluesEnabled }, { enabled: cluesEnabled, debounceMs: 150 })
+  { datasets: ['daily_count'], enabled: cluesEnabled }, { enabled: cluesEnabled })
 const symptomData = computed(() => symptoms.data.value ?? emptySymptoms)
 const heatOption = computed<EChartsOption>(() => {
   const current = symptomData.value
@@ -122,7 +130,7 @@ function investigate(l: (typeof LEADS)[number]) {
       <section class="verdict">
         <div class="v-head">
           <div>
-            <span class="lbl">已更新数据</span>
+            <span class="lbl">全量真伪统计</span>
             <b class="num">{{ hasStats ? formatVolume(S.sum.total) : '—' }}</b><small>条</small>
           </div>
           <SourceBadge source="real" />
@@ -145,6 +153,7 @@ function investigate(l: (typeof LEADS)[number]) {
         <p v-if="stats.loading.value" class="foot">正在加载判定统计…</p>
         <p v-else-if="stats.error.value" class="foot">加载失败：{{ stats.error.value }}</p>
         <p v-else class="foot">{{ stats.meta.value?.note }}<template v-if="S.sum.unknown"> 未分类 {{ formatVolume(S.sum.unknown) }} 条，计入记录总数。</template></p>
+        <el-button v-if="canShowPublished" size="small" :disabled="stats.loading.value" @click="showPublished">查看最近已发布的 30 天</el-button>
       </section>
 
       <div class="grid3">

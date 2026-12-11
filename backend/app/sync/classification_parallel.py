@@ -11,8 +11,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from app.store.db import write_transaction
 from app.store.schema import meta_kv, veracity_daily, veracity_day_state
-from app.sync.classification import ClassificationSource
-from app.sync.ssh import publication_connection
+from app.sync.mysql_veracity import MySQLVeracitySource
 
 log = logging.getLogger(__name__)
 
@@ -28,20 +27,18 @@ def rebuild_publication(engine, settings, publication, fingerprint, normalizer, 
         with write_lock, write_transaction(engine) as conn:
             conn.execute(text(f"CREATE TABLE {staging} AS SELECT * FROM veracity_daily WHERE 0"))
             conn.execute(text(f"CREATE UNIQUE INDEX ix_{staging} ON {staging}(stat_date, group_key)"))
-        with publication_connection(settings) as client, client.open_sftp() as sftp:
-            sftp.get_channel().settimeout(settings.publication_ssh_timeout)
-            source = ClassificationSource(settings, sftp)
-            source._days = {publication.day: publication}
-            with closing(source.fetch_veracity_groups(publication.day, normalizer)) as batches:
-                for groups in batches:
-                    for group in groups:
-                        group["stat_date"] = publication.day.isoformat()
-                        count += group["sample_count"]
-                    writing = time.perf_counter()
-                    with write_lock:
-                        _flush(engine, {group["group_key"]: group for group in groups}, staging)
-                    write_seconds += time.perf_counter() - writing
-            source.verify(publication)
+        source = MySQLVeracitySource(settings)
+        source._days = {publication.day: publication}
+        with closing(source.fetch_veracity_groups(publication.day, normalizer)) as batches:
+            for groups in batches:
+                for group in groups:
+                    group["stat_date"] = publication.day.isoformat()
+                    count += group["sample_count"]
+                writing = time.perf_counter()
+                with write_lock:
+                    _flush(engine, {group["group_key"]: group for group in groups}, staging)
+                write_seconds += time.perf_counter() - writing
+        source.verify(publication)
         writing = time.perf_counter()
         state = {"stat_date": publication.day.isoformat(), "fingerprint": fingerprint,
                  "sample_count": count, "finished_at": datetime.now().isoformat(timespec="microseconds")}

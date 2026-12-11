@@ -17,6 +17,9 @@ SYMPTOMS = (
 
 def query_symptoms(engine: Engine, f: Filters, source: MySQLSource, results=None,
                    cache: QueryCache | None = None) -> dict:
+    from app.embedded.providers import EmbeddedResults, symptom_summary
+    if isinstance(results, EmbeddedResults):
+        return symptom_summary(engine, f, results)
     def load():
         return _query_symptoms(engine, f, source, results)
 

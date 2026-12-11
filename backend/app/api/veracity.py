@@ -7,7 +7,7 @@ from app.core.envelope import envelope
 from app.core.filters import FilterContext, parse_filters
 from app.providers.symptoms import query_symptoms
 from app.providers.veracity import query_veracity, query_veracity_samples
-from app.sync.classification import ClassificationSource
+from app.sync.mysql_veracity import MySQLVeracitySource
 from app.sync.source import MySQLSource
 
 router = APIRouter(prefix="/api/veracity", tags=["veracity"])
@@ -16,11 +16,19 @@ log = logging.getLogger(__name__)
 
 @router.get("/summary")
 def summary(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    data = query_veracity(request.app.state.engine, ctx.filters, ClassificationSource(request.app.state.settings),
-                          request.app.state.veracity_cache)
-    notes = [ctx.note, "已更新数据"]
+    if request.app.state.settings.query_engine == 'embedded':
+        from app.embedded.providers import veracity_summary
+        data = veracity_summary(request.app.state.engine, ctx.filters)
+    else:
+        data = query_veracity(request.app.state.engine, ctx.filters, MySQLVeracitySource(request.app.state.settings),
+                              request.app.state.veracity_cache, offline=request.app.state.settings.offline)
+    notes = [ctx.note, data.get("reason")]
+    if not data.get("reason"):
+        notes.append("统计来自最近一次完整同步的数据副本" if request.app.state.settings.query_engine == 'embedded' else
+                     "离线模式，展示本地缓存" if request.app.state.settings.offline
+                     else "统计来自 MySQL 已发布全量汇总，查询成功后缓存")
     if not data["complete"]:
-        notes.append(f"所选范围已更新 {data['completed_days']}/{data['expected_days']} 天")
+        notes.append(f"所选范围已发布 {data['completed_days']}/{data['expected_days']} 天")
     return envelope(data, source="real", as_of=ctx.as_of, note="；".join(note for note in notes if note))
 
 
@@ -49,4 +57,6 @@ def samples(request: Request, ctx: FilterContext = Depends(parse_filters),
     notes = [ctx.note, "样本来自 MySQL 新闻表。"]
     if data["scan_limited"]:
         notes.append("本次筛选达到候选读取上限，可继续下一页；本页为空不代表整个范围无数据。")
-    return envelope(data, source="real", as_of=ctx.as_of, note="；".join(note for note in notes if note))
+    result = envelope(data, source="real", as_of=ctx.as_of, note="；".join(note for note in notes if note))
+    result['meta'].pop('snapshot', None)
+    return result

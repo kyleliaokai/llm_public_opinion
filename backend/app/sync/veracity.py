@@ -58,6 +58,15 @@ def veracity_fingerprint(engine: Engine, source: VeracitySource) -> str:
     return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
+def veracity_cache_identity(engine: Engine, source: VeracitySource, offline=False) -> str:
+    if offline:
+        with engine.connect() as conn:
+            latest = conn.execute(select(veracity_day_state.c.fingerprint).order_by(
+                veracity_day_state.c.finished_at.desc(), veracity_day_state.c.stat_date.desc()).limit(1)).scalar()
+        return latest.split(":", 1)[0] if latest else ""
+    return veracity_fingerprint(engine, source)
+
+
 def _group(row: dict, normalizer) -> dict:
     scope = row["scope"]
     if scope not in ("domestic", "overseas", "unknown"):
@@ -235,40 +244,25 @@ def run_published_sync(engine: Engine, settings: Settings, start: date | None = 
                        end: date | None = None, force: bool = False) -> VeracityResult:
     if settings.offline:
         return VeracityResult(status="skipped", error="offline mode")
-    from app.sync.classification import ClassificationSource
+    from app.sync.mysql_veracity import MySQLVeracitySource
 
-    fingerprint = veracity_fingerprint(engine, ClassificationSource(settings))
+    fingerprint = veracity_fingerprint(engine, MySQLVeracitySource(settings))
     monitor = SyncMonitor(engine, "veracity", fingerprint)
-    scan_key = "classification_scan:" + fingerprint
     try:
-        from app.sync.ssh import publication_connection
-
-        with publication_connection(settings) as client:
-            with client.open_sftp() as sftp:
-                sftp.get_channel().settimeout(settings.publication_ssh_timeout)
-                with engine.connect() as conn:
-                    completed = set(conn.execute(select(veracity_day_state.c.stat_date).where(
-                        veracity_day_state.c.fingerprint.like(fingerprint + ":%"))).scalars())
-                    scan_after = conn.execute(select(meta_kv.c.value).where(meta_kv.c.key == scan_key)).scalar()
-                    retry_days = set()
-                    jobs = conn.execute(select(ingest_job.c.details).where(
-                        ingest_job.c.task == "veracity", ingest_job.c.identity == fingerprint).order_by(ingest_job.c.id))
-                    for details in jobs.scalars():
-                        details = json.loads(details)
-                        retry_days.update(details.get("failed_days", []))
-                        if details.get("failed_day"):
-                            retry_days.add(details["failed_day"])
-                        retry_days.difference_update(item["day"] for item in details.get("performance", []))
-                source = ClassificationSource(settings, sftp, heartbeat=monitor.heartbeat,
-                                              completed=None if force else completed, scan_after=scan_after,
-                                              retry_days=retry_days)
-                result = run_veracity_sync(engine, source, start, end, force,
-                                          settings.veracity_batch_size, source, settings.veracity_sync_max_days)
-                result.days_pending += source.unchecked_days
-                if source.scan_after and result.status != "skipped":
-                    with write_transaction(engine) as conn:
-                        stmt = insert(meta_kv).values(key=scan_key, value=source.scan_after)
-                        conn.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": source.scan_after}))
+        with engine.connect() as conn:
+            jobs = conn.execute(select(ingest_job.c.details).where(
+                ingest_job.c.task == "veracity", ingest_job.c.identity == fingerprint)
+                .order_by(ingest_job.c.id.desc()).limit(100)).scalars().all()
+        retry_days = set()
+        for details in reversed(jobs):
+            details = json.loads(details)
+            retry_days.update(details.get("failed_days", []))
+            if details.get("failed_day"):
+                retry_days.add(details["failed_day"])
+            retry_days.difference_update(item["day"] for item in details.get("performance", []))
+        source = MySQLVeracitySource(settings, heartbeat=monitor.heartbeat, retry_days=retry_days)
+        result = run_veracity_sync(engine, source, start, end, force,
+                                  settings.veracity_batch_size, source, settings.veracity_sync_max_days)
     except Exception as exc:
         log.exception("publication check failed")
         result = VeracityResult(status="failed", error=f"{type(exc).__name__}: {exc}")
@@ -277,11 +271,11 @@ def run_published_sync(engine: Engine, settings: Settings, start: date | None = 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="在本系统分批汇总远程分类 Parquet，只保存每日统计")
+    parser = argparse.ArgumentParser(description="从 MySQL 增量更新精选新闻真伪统计缓存")
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
     parser.add_argument("--force", action="store_true", help="重算指定范围中已完成的日期")
-    parser.add_argument("--published", action="store_true", help="兼容旧命令；现在始终按分类文件版本增量处理")
+    parser.add_argument("--published", action="store_true", help="兼容旧命令；现在始终按 MySQL 发布版本增量处理")
     args = parser.parse_args()
     if (args.start is None) != (args.end is None) or (args.start and args.start > args.end):
         parser.error("--start 和 --end 必须同时提供，且开始日期不能晚于结束日期")
@@ -289,7 +283,7 @@ def main() -> int:
         parser.error("--force 必须提供日期范围，避免意外重算全部历史")
     settings = Settings()
     if settings.offline:
-        parser.error("OFFLINE=true，不能读取远程分类文件；请先在 .env 或运行配置中关闭离线模式")
+        parser.error("OFFLINE=true，不能查询 MySQL 分类汇总；请先在 .env 或运行配置中关闭离线模式")
     logging.basicConfig(level=logging.INFO)
     engine = make_engine(settings.local_db_path)
     try:
