@@ -117,7 +117,18 @@ def test_file_served_from_stream_cache_without_messages_call(api):
     r = c.get(png_url)
     assert r.status_code == 200 and r.content == b"PNGDATA" and r.headers["content-type"].startswith("image/")
     assert r.headers["content-disposition"].startswith("inline")
+    assert r.headers["x-content-type-options"] == "nosniff"
     assert not any(x.url.path == "/v1/messages" for x in fake.calls)
+
+
+def test_svg_is_downloaded_never_inline(api):
+    c, _ = api
+    svg_id = "77777777-7777-7777-7777-777777777777"
+    c.app.state.file_cache.put(svg_id, f"http://dify.example/files/tools/{svg_id}.svg?sign=x", "图.svg")
+    r = c.get(f"/api/agent/files/{CID}/{MID}/{svg_id}")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert r.headers["content-disposition"].startswith("attachment")
+    assert r.headers["x-content-type-options"] == "nosniff"
 
 
 def test_expired_cached_url_falls_back_to_messages(api):
@@ -215,3 +226,13 @@ def test_stop_rejects_traversal_task_id(api):
     r = c.post("/api/agent/stop", json={"task_id": "x/../../conversations/abc/name#"})
     assert r.status_code == 404
     assert not any(x.url.path.endswith("/stop") for x in fake.calls)
+
+
+def test_ids_with_trailing_newline_are_4xx_not_500(api):
+    c, fake = api
+    r = c.post("/api/agent/stop", json={"task_id": TASK + "\n"})
+    assert r.status_code == 404
+    assert c.get(f"/api/agent/conversations/{CID}%0A/messages").status_code == 404
+    assert c.post(f"/api/agent/messages/{MID}%0A/feedback", json={"rating": "like"}).status_code == 404
+    assert c.get(f"/api/agent/conversations?last_id={CID}%0A").status_code == 404
+    assert not fake.calls

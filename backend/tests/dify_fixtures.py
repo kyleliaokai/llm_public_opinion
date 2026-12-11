@@ -22,6 +22,7 @@ def load_events(name: str) -> list[dict]:
 
 _CONTENT_TYPES = {
     "png": "image/png",
+    "svg": "image/svg+xml",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 

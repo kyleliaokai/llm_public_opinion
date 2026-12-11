@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_as_of
 from app.core.envelope import envelope
@@ -28,7 +29,7 @@ from app.dify.store import first_queries, load_traces
 
 PARAMS_TTL_S = 600
 FILE_LOOKUP_MAX_PAGES = 10
-_UUID = re.compile(r"^[0-9a-f-]{36}$")
+_UUID = re.compile(r"[0-9a-f-]{36}")
 
 auth_router = APIRouter(prefix="/api/agent", tags=["agent"])
 router = APIRouter(prefix="/api/agent", tags=["agent"], dependencies=[Depends(require_agent_access)])
@@ -41,14 +42,15 @@ class AuthBody(BaseModel):
 @auth_router.get("/auth")
 def auth_status(request: Request):
     state = request.app.state
-    required = bool(state.settings.agent_access_code)
-    ok = not required or verify_session(state.session_secret, request.cookies.get(SESSION_COOKIE), time.time())
-    return envelope({"required": required, "ok": ok}, source="real",
+    code = state.settings.agent_access_code
+    ok = not code or verify_session(state.session_secret, code, request.cookies.get(SESSION_COOKIE), time.time())
+    return envelope({"required": bool(code), "ok": ok}, source="real",
                     as_of=get_as_of(state.engine, state.settings))
 
 
 @auth_router.post("/auth")
-def login(body: AuthBody, request: Request, response: Response):
+async def login(body: AuthBody, request: Request, response: Response):
+    # async：限流计数的读改写在事件循环里完成，中间没有 await，不会与其他请求交错
     state = request.app.state
     expected = state.settings.agent_access_code
     ip, now = client_ip(request), time.time()
@@ -60,11 +62,11 @@ def login(body: AuthBody, request: Request, response: Response):
             raise HTTPException(401, "访问码不正确")
         state.login_limiter.reset(ip)
     response.set_cookie(
-        SESSION_COOKIE, sign_session(state.session_secret, now),
+        SESSION_COOKIE, sign_session(state.session_secret, expected, now),
         max_age=SESSION_TTL_S, httponly=True, samesite="lax", path="/api/agent", secure=is_https(request),
     )
-    return envelope({"required": bool(expected), "ok": True}, source="real",
-                    as_of=get_as_of(state.engine, state.settings))
+    as_of = await run_in_threadpool(get_as_of, state.engine, state.settings)  # 读本地库，不占事件循环
+    return envelope({"required": bool(expected), "ok": True}, source="real", as_of=as_of)
 
 
 @auth_router.post("/logout")
@@ -88,7 +90,7 @@ def _env(request: Request, data):
 
 def _check_ids(*values: str, detail: str = "资源不存在") -> None:
     # 这些 id 来自浏览器并会拼进上游路径，必须是 UUID 形状
-    if not all(_UUID.match(v) for v in values):
+    if not all(_UUID.fullmatch(v) for v in values):  # fullmatch：`$` 会放过结尾的换行
         raise HTTPException(404, detail)
 
 
@@ -253,10 +255,12 @@ async def download_file(cid: str, mid: str, file_id: str, request: Request, dify
     except DifyError as e:
         raise _http_error(e) from e
     content_type = resp.headers.get("content-type", "application/octet-stream")
-    if content_type.startswith("image/"):
+    mime = content_type.split(";", 1)[0].strip().lower()
+    if mime.startswith("image/") and mime != "image/svg+xml":  # SVG 可带脚本，只许下载
         disposition = "inline"
     else:
         name = filename or urlsplit(url).path.rsplit("/", 1)[-1]
         disposition = f"attachment; filename*=UTF-8''{quote(name)}"
+    headers = {"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"}
     return StreamingResponse(resp.aiter_bytes(), media_type=content_type,
-                             headers={"Content-Disposition": disposition}, background=BackgroundTask(resp.aclose))
+                             headers=headers, background=BackgroundTask(resp.aclose))
