@@ -72,3 +72,6 @@ class FakeSource:
 
     def count_daily_count(self):
         return self.daily_count_rows
+
+    def fetch_daily_count(self):
+        return iter(())

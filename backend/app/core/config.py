@@ -1,5 +1,6 @@
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,20 +16,18 @@ class Settings(BaseSettings):
     mysql_user: str = ""
     mysql_password: str = Field(default="", repr=False)
     mysql_database: str = "all_world_virus_prediction"
+    # Legacy values are used only to preserve existing cache fingerprints, never for queries.
     mysql_warning_database: str = "global_chinese_public_opinion"
     mysql_daily_count_table: str = "public_opinion_daily_count"
     mysql_domestic_table: str = "public_opinion_domestic"
     mysql_overseas_table: str = "public_opinion_overseas"
     mysql_warning_table: str = "public_opinion_flu_warning"
+    mysql_volume_warning_table: str = "public_opinion_volume_warning_daily"
     mysql_charset: str = "utf8mb4"
     mysql_connect_timeout: int = Field(default=15, ge=1, le=31536000)
     mysql_read_timeout: int = Field(default=300, ge=1)
-    publication_ssh_host: str = ""
-    publication_ssh_port: int = Field(default=22, ge=1, le=65535)
-    publication_ssh_user: str = ""
-    publication_ssh_password: str = Field(default="", repr=False)
-    publication_ssh_timeout: int = Field(default=15, ge=1)
-    publication_sftp_root: str = ""
+    mysql_veracity_table: str = "public_opinion_veracity_daily"
+    mysql_publication_table: str = "public_opinion_publication_daily"
     local_db_path: str = "backend/local.db"
     sync_enabled: bool = True
     sync_interval_minutes: int = 60
@@ -45,12 +44,20 @@ class Settings(BaseSettings):
     veracity_parallel_days: int = Field(default=2, ge=1, le=4)
     veracity_sync_max_days: int = Field(default=7, ge=1, le=366)
     veracity_day_timeout_seconds: int = Field(default=600, ge=1)
-    veracity_max_file_mb: int = Field(default=4096, ge=1)
     as_of_override: date | None = None
     offline: bool = False
+    query_engine: Literal['mysql', 'embedded'] = 'mysql'
+    embedded_directory: str = 'backend/analytics-snapshots'
+
+    @field_validator('embedded_directory')
+    @classmethod
+    def _embedded_absolute(cls, value: str) -> str:
+        path = Path(value)
+        return str(path if path.is_absolute() else REPO_ROOT / path)
 
     @field_validator("mysql_database", "mysql_warning_database", "mysql_daily_count_table",
-                     "mysql_domestic_table", "mysql_overseas_table", "mysql_warning_table")
+                     "mysql_domestic_table", "mysql_overseas_table", "mysql_warning_table",
+                     "mysql_veracity_table", "mysql_publication_table", "mysql_volume_warning_table")
     @classmethod
     def _identifier(cls, v: str) -> str:
         if not v or len(v) > 64 or not all(char.isascii() and (char.isalnum() or char == "_") for char in v):

@@ -1,20 +1,28 @@
 export type Source = 'real' | 'mock' | 'mixed'
-export interface Meta { source: Source; as_of: string; note: string | null }
+export interface SnapshotInfo { snapshot_id: string; snapshot_at: string; published_at: string; refresh_minutes: number; delayed: boolean }
+export interface Meta { source: Source; as_of: string; note: string | null; snapshot?: SnapshotInfo }
 export interface Envelope<T> { data: T; meta: Meta }
 
-export type VolumeAlertLevel = 'normal' | 'watch' | 'alert' | 'insufficient'
-export interface VolumeWeekComparison { weekly_value?: number | null; previous_week_value?: number | null; weekly_change?: number | null; weekly_growth?: number | null; reason?: string }
-export interface VolumeForecastPoint extends VolumeWeekComparison { date: string; horizon: number; value: number; lower: number | null; upper: number | null; level?: VolumeAlertLevel }
+export type VolumeAlertLevel = 'normal' | 'alert' | 'insufficient'
+export interface VolumeWeekComparison { warning_grade?: number | null; weekly_value?: number | null; previous_week_value?: number | null; weekly_change?: number | null; weekly_growth?: number | null; reason?: string; grade_reference_date?: string; warning_value?: number; warning_observed_days?: number }
+export interface VolumeForecastPoint extends VolumeWeekComparison { date: string; horizon: number; value: number; lower: number | null; upper: number | null; level?: VolumeAlertLevel; origin_date?: string }
 export interface VolumeBacktest { horizon: number; samples: number; mae: number | null; wape: number | null; error_radius: number | null }
 export interface VolumeKeyword { keyword: string; category: 'pathogen' | 'symptom' }
+export interface VolumeKeywordCoverageItem { keyword: string; recorded_days: number; first_record: string; last_record: string }
+export interface VolumeKeywordCoverage { query_start: string | null; query_end: string | null; items: VolumeKeywordCoverageItem[] }
 export interface VolumeWarningItem extends VolumeWeekComparison {
+  country?: string; province?: string; country_name?: string
   keyword: string; category: 'pathogen' | 'symptom'; forecast_threshold: number | null; current: number | null; current_date: string | null; continuous_days: number
   stale: boolean; lag_days: number | null; baseline: number | null; watch_threshold: number | null; alert_threshold: number | null
+  thresholds: number[]; intensity_thresholds: number[]; threshold_method: 'MEM'; training_seasons: number[]; season_start_week: number
   level: VolumeAlertLevel; reason: string; model: string | null
-  history: (VolumeWeekComparison & { date: string; value: number | null; partial: boolean; baseline: number | null; alert_threshold: number | null; level?: VolumeAlertLevel })[]
-  forecast: VolumeForecastPoint[]; backtest: VolumeBacktest[]
+  history: (VolumeWeekComparison & { date: string; value: number | null; partial: boolean; baseline: number | null; alert_threshold: number | null; thresholds?: number[]; level?: VolumeAlertLevel })[]
+  forecast: VolumeForecastPoint[]; forecast_history?: VolumeForecastPoint[]; backtest: VolumeBacktest[]
 }
 export interface VolumeWarningData {
+  history_mode?: 'full' | 'observed' | 'none'
+  history_today?: string
+  reason?: string | null; stale?: boolean; coverage_start?: string | null; coverage_end?: string | null
   run_id: string; generated_at: string; data_as_of: string | null; country: string | null; province: string | null
   warning_window?: 'rolling_7_days'; threshold_unit?: 'count_per_7_days'
   granularity: 'day'; horizon: number; model_version: string; rule_version: string
@@ -29,8 +37,8 @@ export interface ProvinceOpt { code: string; name_zh: string; short_name: string
 export interface Range { start: string; end: string }
 export interface FilterDictionaries { pathogens: PathogenOpt[]; countries: CountryOpt[]; provinces: ProvinceOpt[] }
 
-export interface OverviewWarning { keyword: string; date: string; country: string | null; country_name: string; province: string | null; province_name: string | null }
-export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null; warnings?: OverviewWarning[] }
+export interface OverviewWarning { warning_grade?: number; keyword: string; date: string; country: string | null; country_name: string; province: string | null; province_name: string | null }
+export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number | null; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null; warnings?: OverviewWarning[] }
 export interface WorldData { items: { iso3: string; name: string; value: number; surge: boolean }[]; max: number }
 export interface ChinaData { items: { code: string; name: string; value: number; surge: boolean }[]; max: number }
 export interface TrendSeries { pathogen: string; name: string; color: string | null; values: number[] }
@@ -47,6 +55,7 @@ export interface VeracitySummary {
   platforms: (VeracityCounts & { name: string; rate: number })[]
   pathogens: (VeracityCounts & { name: string; rate: number })[]
   completed_days: number; expected_days: number; complete: boolean
+  coverage_start?: string | null; coverage_end?: string | null; reason?: string | null; stale?: boolean
 }
 export interface VeracitySample {
   id: string; scope: 'domestic' | 'overseas'; headline: string; source: string; pub_time: string; pub_date?: string
@@ -83,6 +92,8 @@ export interface IngestState {
   status_code?: string
 }
 export interface IngestTable extends IngestState {
+  total: number | null
+  unit: string
   estimated?: boolean
   key: string
   name: string
@@ -112,6 +123,30 @@ export interface IngestData {
     offline: boolean; sync_enabled: boolean; veracity_sync_enabled: boolean
     sync_interval_minutes: number; veracity_sync_interval_minutes: number; refresh_seconds: number
   }
+}
+export interface CountryVolume {
+  start: string
+  end: string
+  dates: string[]
+  total: number
+  countries: { key: string; name: string; total: number; values: (number | null)[] }[]
+}
+export type IngestDataset = 'veracity' | 'domestic' | 'overseas' | 'daily_count' | 'volume_warning'
+export interface IngestDayValue {
+  value: number | null
+  status: 'available' | 'zero' | 'no_records' | 'unknown'
+}
+export interface IngestDateSpan { start: string; end: string; days: number }
+export interface IngestCoverage {
+  start: string
+  end: string
+  checked_at: string
+  coverage: {
+    key: IngestDataset; name: string; first: string | null; latest: string | null
+    recorded_days: number | null; ranges: IngestDateSpan[]; gaps: IngestDateSpan[]
+    missing: IngestDateSpan[]; error: string | null
+  }[]
+  rows: ({ date: string } & Record<IngestDataset, IngestDayValue>)[]
 }
 export type ResultDataset = 'daily_count' | 'domestic' | 'overseas'
 export type PublicationDataset = ResultDataset | 'veracity' | 'ingest'

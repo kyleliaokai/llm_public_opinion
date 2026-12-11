@@ -28,6 +28,24 @@ class QueryCache:
         self._pending = {}
         self._lock = threading.RLock()
 
+    def peek(self, key):
+        with self._lock:
+            entry = self._cache.get(key)
+            if entry:
+                return entry[1]
+        if self._engine is not None:
+            digest = hashlib.sha256(repr(key).encode()).hexdigest()
+            table = query_result_cache.c
+            try:
+                with self._engine.connect() as conn:
+                    payload = conn.execute(select(table.payload).where(
+                        table.namespace == self._namespace, table.cache_key == digest)).scalar()
+                if payload is not None:
+                    return json.loads(payload)
+            except (SQLAlchemyError, ValueError):
+                log.warning("shared query cache read failed", exc_info=True)
+        return None
+
     def get(self, key, load):
         with self._lock:
             entry = self._cache.get(key)

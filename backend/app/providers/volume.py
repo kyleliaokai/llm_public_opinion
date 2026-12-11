@@ -15,7 +15,7 @@ from app.core.filters import Filters
 from app.dicts.repo import list_countries, list_pathogens, list_provinces, load_normalizer
 from app.providers.cache import QueryCache
 from app.store.db import meta_get
-from app.store.schema import daily_count, opinion, opinion_pathogen, result_version, sync_log
+from app.store.schema import daily_count, opinion, opinion_pathogen, sync_log
 
 COVERAGE_START = date(2025, 1, 1)
 GLOBAL_DAILY_BASE = 42000
@@ -156,8 +156,8 @@ class RealVolumeProvider:
         return dates, series
 
 
-def result_counts(engine: Engine, source, f: Filters) -> Iterator[dict]:
-    if getattr(source, "_engine", None) is not None:
+def result_counts(engine: Engine, source, f: Filters, *, remote: bool = False) -> Iterator[dict]:
+    if not remote and getattr(source, "_engine", None) is not None:
         table = source.volume_table().c
         query = select(table).where(table.stat_date >= f.start.isoformat(), table.stat_date <= f.end.isoformat())
         if f.country:
@@ -168,7 +168,8 @@ def result_counts(engine: Engine, source, f: Filters) -> Iterator[dict]:
             yield from conn.execute(query).mappings().yield_per(1000)
         return
     normalizer = load_normalizer(engine)
-    for raw in source.daily_counts(f.start, f.end):
+    load = source.remote_daily_counts if remote else source.daily_counts
+    for raw in load(f.start, f.end):
         country_raw, province_raw = (raw.get("country") or "").strip(), (raw.get("province_name") or "").strip()
         iso, code = normalizer.region(country_raw, province_raw)
         if (f.country and iso != f.country) or (f.province and code != f.province):
@@ -184,23 +185,17 @@ class DirectVolumeProvider(RealVolumeProvider):
     def __init__(self, engine: Engine, results):
         super().__init__(engine)
         self._results = results
-
-    def _table(self):
-        return self._results.volume_table()
-
-    def _revision(self):
-        identity = self._results.ingest_identity()
-        with self._engine.connect() as conn:
-            version = conn.execute(select(result_version.c.revision, result_version.c.published_at).where(
-                result_version.c.dataset == "daily_count", result_version.c.identity == identity)).first()
-        return identity, tuple(version) if version else None, self._results._settings.result_structured_enabled
+        self._query_cache = QueryCache(ttl=results._settings.result_cache_seconds)
 
     def _rows(self, f: Filters, provinces: bool = False):
-        if getattr(self._results, "_engine", None) is not None:
-            return super()._rows(f, provinces)
+        key = (self._results.ingest_identity(), load_normalizer(self._engine).version(),
+               tuple(self._codes(f)), f.start, f.end, f.country, f.province, provinces)
+        return self._query_cache.get(key, lambda: self._remote_rows(f, provinces))
+
+    def _remote_rows(self, f: Filters, provinces: bool):
         codes = set(self._codes(f))
         totals = {}
-        for row in result_counts(self._engine, self._results, f):
+        for row in result_counts(self._engine, self._results, f, remote=True):
             if (row["pathogen_code"] not in codes or not row["country_iso3"] or row["opinion_count"] < 0
                     or row["province_name"] and not row["province_code"]):
                 continue

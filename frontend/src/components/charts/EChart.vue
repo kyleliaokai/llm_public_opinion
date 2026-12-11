@@ -5,7 +5,7 @@ import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { baseChartTheme } from '@/theme/chart'
 
 const props = withDefaults(defineProps<{ option: EChartsOption; height?: string }>(), { height: '260px' })
-const emit = defineEmits<{ click: [params: unknown] }>()
+const emit = defineEmits<{ click: [params: unknown]; datazoom: [params: unknown] }>()
 const el = ref<HTMLDivElement>()
 const chart = shallowRef<echarts.ECharts>()
 let ro: ResizeObserver | undefined
@@ -16,6 +16,7 @@ onMounted(() => {
   chart.value = echarts.init(el.value!, 'yq', { renderer: 'canvas' })
   chart.value.setOption(props.option)
   chart.value.on('click', (p) => emit('click', p))
+  chart.value.on('datazoom', (p) => emit('datazoom', p))
   ro = new ResizeObserver(() => chart.value?.resize())
   ro.observe(el.value!)
 })

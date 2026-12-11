@@ -30,5 +30,6 @@ export async function apiGet<T>(path: string, params?: Params, signal?: AbortSig
     const detail = typeof body?.detail === 'string' ? body.detail : `请求失败（${res.status}）`
     throw new ApiError(res.status, detail)
   }
+  if (body?.meta?.snapshot) useAppStore().snapshot = body.meta.snapshot
   return body as Envelope<T>
 }

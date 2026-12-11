@@ -13,6 +13,35 @@ from app.sync.veracity import run_published_sync
 log = logging.getLogger(__name__)
 
 
+def run_embedded_worker(settings, engine, stop):
+    """Recheck wall-clock snapshot age after standby instead of sleeping an hour."""
+    from app.embedded.build import build_snapshot, refresh_delay
+
+    log.info('embedded scheduler started; checking freshness every 30 seconds')
+    while not stop.is_set():
+        try:
+            remaining = refresh_delay(settings, engine)
+            if remaining > 0:
+                stop.wait(min(30, remaining))
+                continue
+            log.info('embedded snapshot due; starting complete refresh')
+            result = build_snapshot(settings, engine, stop)
+            if result is None:
+                log.info('embedded build already owned by another process; recheck in 30 seconds')
+            else:
+                log.info('embedded refresh complete; next freshness check in 30 seconds')
+            # Also bound the wait when another process owns the build lock.
+            stop.wait(30)
+        except InterruptedError:
+            if stop.is_set():
+                return
+            log.exception('embedded refresh interrupted; retrying in 60 seconds')
+            stop.wait(60)
+        except Exception:
+            log.exception('embedded refresh failed; keeping previous snapshot and retrying in 60 seconds')
+            stop.wait(60)
+
+
 def run_worker(settings, stop, task="monitor"):
     database = Path(settings.local_db_path)
     directory = database.parent / "logs" / database.name
@@ -28,7 +57,11 @@ def run_worker(settings, stop, task="monitor"):
         with sync_lock(engine, "worker-" + task) as acquired:
             if not acquired:
                 return
+            if task == 'embedded':
+                run_embedded_worker(settings, engine, stop)
+                return
             while not stop.is_set():
+                iteration_started = time.monotonic()
                 delay = settings.sync_interval_minutes * 60
                 try:
                     if task == "counts":
@@ -57,6 +90,8 @@ class BackgroundWorker:
         context = multiprocessing.get_context("spawn")
         self._stop = context.Event()
         tasks = ["monitor", "counts"] + (["veracity"] if settings.veracity_sync_enabled else [])
+        if settings.query_engine == 'embedded':
+            tasks = ['embedded']
         self._processes = [context.Process(target=run_worker, args=(settings, self._stop, task), daemon=True,
                                            name="opinion-" + task) for task in tasks]
 

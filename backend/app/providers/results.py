@@ -4,7 +4,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from concurrent.futures import Future
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pymysql.cursors
 from sqlalchemy import Integer, cast, func, select, union_all
@@ -12,7 +12,9 @@ from sqlalchemy import Integer, cast, func, select, union_all
 from app.store.db import meta_get
 from app.store.results import prepared_days
 from app.store.schema import result_daily, result_day_state, result_volume
-from app.sync.source import MySQLSource, WARNING_COLUMNS
+from app.core.date_ranges import latest_three_years
+from app.providers.cache import QueryCache
+from app.sync.source import MySQLSource
 
 
 class ResultSource(MySQLSource):
@@ -24,6 +26,7 @@ class ResultSource(MySQLSource):
         self._lock = threading.RLock()
         self._pending = {}
         self._ttl = settings.result_cache_seconds
+        self._daily_cache = QueryCache(ttl=self._ttl)
 
     def query(self, sql: str, params: tuple = ()) -> list[dict]:
         conn = self._conn()
@@ -65,39 +68,221 @@ class ResultSource(MySQLSource):
     def daily_counts(self, start: date, end: date) -> Iterable[dict]:
         if self._engine is not None:
             return self.cached_rows("daily_count", start, end)
-        with self._lock:
-            for key, (stamp, rows) in reversed(self._cache.items()):
-                if (key[0] == "daily" and time.monotonic() - stamp < self._ttl
-                        and key[1] <= start and key[2] >= end):
-                    return [row for row in rows if start.isoformat() <= str(row["stat_date"])[:10] <= end.isoformat()]
-        return self._cached(("daily", start, end), lambda: self.query(
+        return self.remote_daily_counts(start, end)
+
+    def remote_daily_counts(self, start: date, end: date) -> list[dict]:
+        """Online queries must not mistake old empty local partitions for source data."""
+        return self._daily_cache.get((start, end), lambda: self.query(
             "SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
             f"FROM {self._daily_count_table} WHERE stat_date >= %s AND stat_date < %s "
             "GROUP BY stat_date, scope, keyword, province_name, country",
             (start.isoformat(), (end + timedelta(days=1)).isoformat())))
 
-    def warning_date(self) -> date | None:
+    def ingest_country_volume(self, start: date | None, end: date | None) -> dict:
         def load():
-            rows = self.query("SELECT MAX(CASE WHEN record_type='history' THEN end_date "
-                              "WHEN record_type='forecast' THEN forecast_origin_date END) AS latest "
-                              f"FROM {self._warning_table}")
-            value = rows[0]["latest"]
-            return date.fromisoformat(str(value)[:10]) if value else None
-        return self._cached(("warning-date",), load)
+            connection = self._conn()
+            try:
+                connection.begin()
+                with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+                    lower, upper = start, end
+                    if lower is None:
+                        self._run(cursor, f"SELECT MAX(stat_date) AS latest FROM {self._daily_count_table}")
+                        latest = cursor.fetchone()["latest"]
+                        upper = date.fromisoformat(str(latest)[:10]) if latest else date.today()
+                        lower = upper - timedelta(days=119)
+                    self._run(cursor, "SELECT stat_date, country, SUM(opinion_count) AS total "
+                              f"FROM {self._daily_count_table} WHERE stat_date >= %s AND stat_date < %s "
+                              "GROUP BY stat_date, country ORDER BY stat_date, country",
+                              (lower.isoformat(), (upper + timedelta(days=1)).isoformat()))
+                    return {"start": lower, "end": upper, "rows": list(cursor.fetchall())}
+            finally:
+                try:
+                    connection.rollback()
+                finally:
+                    connection.close()
+
+        return self._cached(("ingest-country-volume", start, end), load)
+
+    def warning_date(self) -> date | None:
+        """The weekly warning source has been retired."""
+        return None
+
+    def volume_warning_rows(self, country, province, keywords, start, end, *, include_history=True):
+        table = f"`{self._settings.mysql_database}`.`{self._settings.mysql_volume_warning_table}`"
+        conditions = ["country_code = %s", "province_code = %s"]
+        values = [country or "", province or ""]
+        if not keywords:
+            return {"first": None, "latest": None}, []
+        conditions.append("keyword IN (" + ",".join(["%s"] * len(keywords)) + ")")
+        values.extend(keywords)
+        where = " AND ".join(conditions)
+        connection = self._conn()
+        try:
+            connection.begin()
+            with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+                self._run(cursor, f"SELECT MIN(origin_date) AS first, MAX(origin_date) AS latest FROM {table} WHERE {where}",
+                          tuple(values))
+                coverage = cursor.fetchone()
+                if start is None:
+                    start, end = latest_three_years(coverage.get("latest"), end)
+            from app.providers.warning_reader import read_forecast_rows
+            from app.providers.forecast_observations import hydrate_rows
+            rows = read_forecast_rows(self, connection, table, where, values, start, end, include_history=include_history)
+            return coverage, hydrate_rows(self, rows, country, province, start, end, include_history=include_history)
+        finally:
+            try:
+                connection.rollback()
+            finally:
+                connection.close()
+
+    def volume_warning_keyword_coverage(self, country, province):
+        params = (country or '', province or '')
+        key = ('volume-warning-keyword-published-coverage-v2', *params)
+
+        def load():
+            publication = f"`{self._settings.mysql_database}`.`{self._settings.mysql_publication_table}`"
+            bounds = self.query(f"SELECT MIN(stat_date) AS first,MAX(stat_date) AS latest FROM {publication} "
+                                "WHERE status='published' AND schema_version=2")[0]
+            if not bounds['latest']:
+                return {'query_start': None, 'query_end': None, 'items': []}
+            from app.core.date_ranges import latest_three_years
+            from app.dicts.repo import load_normalizer
+            from app.providers.warning_coverage import keyword_coverage
+            end = min(date.fromisoformat(str(bounds['latest'])[:10]), date.today())
+            start, end = latest_three_years(end, date.today())
+            days = self.query(f"SELECT stat_date FROM {publication} WHERE status='published' AND schema_version=2 "
+                              "AND stat_date BETWEEN %s AND %s", (start, end))
+            source = f"`{self._settings.mysql_database}`.`{self._settings.mysql_daily_count_table}`"
+            rows = self.query(f'SELECT keyword,country,province_name,MIN(stat_date) AS first_record FROM {source} '
+                              'WHERE opinion_count>=0 AND stat_date<=%s GROUP BY keyword,country,province_name', (end,))
+            normalizer = load_normalizer(self._engine)
+            first_seen = {}
+            for row in rows:
+                iso, code = normalizer.region(row.get('country'), row.get('province_name'))
+                if country and iso != country:
+                    continue
+                if province and code != province:
+                    continue
+                keyword, first = row['keyword'], row['first_record']
+                if keyword not in first_seen or first < first_seen[keyword]:
+                    first_seen[keyword] = first
+            return keyword_coverage(first_seen, [row['stat_date'] for row in days], date.today())
+
+        return self._cached(key, load)
+
+    def volume_warning_country_forecasts(self, country, province, keywords, origin):
+        from app.analytics.forecast_table import COLUMNS, response_row
+        from app.dicts.volume_keywords import KEYWORD_CATEGORY
+        if not keywords:
+            return []
+        table = f"`{self._settings.mysql_database}`.`{self._settings.mysql_volume_warning_table}`"
+        region = 'country_code=%s' if country else "country_code<>''"
+        params = ((country,) if country else ()) + (province or '', origin, *keywords)
+        sql = (f"SELECT {','.join(COLUMNS)} FROM {table} WHERE {region} "
+               'AND province_code=%s AND origin_date=%s AND keyword IN (' + ','.join(['%s'] * len(keywords)) + ')')
+        return self._cached(('overview-country-forecasts-arrays-v1', *params),
+                            lambda: [response_row(row, KEYWORD_CATEGORY) for row in self.query(sql, params)])
+
+    def warning_observation_data(self, country, province, keywords, start, end):
+        placeholders = ','.join(['%s'] * len(keywords))
+        raw = self.query('SELECT stat_date,keyword,country,province_name,SUM(opinion_count) AS opinion_count '
+                         f'FROM {self._daily_count_table} WHERE keyword IN ({placeholders}) '
+                         'AND stat_date BETWEEN %s AND %s AND opinion_count>=0 '
+                         'GROUP BY stat_date,keyword,country,province_name', (*keywords, start, end))
+        table = f'`{self._settings.mysql_database}`.`{self._settings.mysql_publication_table}`'
+        days = self.query(f"SELECT stat_date FROM {table} WHERE status='published' AND schema_version=2 "
+                          'AND stat_date BETWEEN %s AND %s', (start, end))
+        return raw, [str(row['stat_date'])[:10] for row in days]
+
+    def publication_status(self, dataset):
+        settings = self._settings
+        if dataset == "veracity":
+            table = settings.mysql_publication_table
+            query = ("SELECT COUNT(*) AS days,SUM(sample_count) AS rows_count,MIN(stat_date) AS first,"
+                     "MAX(stat_date) AS latest,MAX(updated_at) AS updated_at FROM "
+                     f"`{settings.mysql_database}`.`{table}` WHERE status='published' AND schema_version=2")
+        elif dataset == "volume_warning":
+            table = settings.mysql_volume_warning_table
+            query = ("SELECT COUNT(DISTINCT origin_date) AS days,COUNT(*) AS rows_count,MIN(origin_date) AS first,"
+                     "MAX(origin_date) AS latest,MAX(generated_at) AS updated_at FROM "
+                     f"`{settings.mysql_database}`.`{table}`")
+        else:
+            raise ValueError("Unknown publication dataset")
+        row = self._cached(("publication-status", dataset), lambda: self.query(query)[0])
+        return {"days": int(row["days"]), "rows": int(row["rows_count"] or 0),
+                **{name: str(row[name]) if row[name] is not None else None for name in ("first", "latest", "updated_at")}}
+
+    def ingest_total(self, dataset: str) -> dict:
+        """Whole-table business totals, independent of local partitions and page filters."""
+        settings = self._settings
+        table, expression = {
+            "domestic": (self._opinion_tables["domestic"], "COUNT(*)"),
+            "overseas": (self._opinion_tables["overseas"], "COUNT(*)"),
+            "daily_count": (self._daily_count_table, "COALESCE(SUM(opinion_count), 0)"),
+            "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`",
+                         "COALESCE(SUM(sample_count), 0)"),
+        }[dataset]
+
+        def load():
+            # Exact whole-table counts may take longer than a filtered result query.
+            connection = MySQLSource(settings.model_copy(update={
+                "mysql_read_timeout": settings.result_count_timeout_seconds}), self._connect)._conn()
+            try:
+                with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+                    self._run(cursor, f"SELECT {expression} AS total FROM {table}")
+                    total = int(cursor.fetchone()["total"])
+                return {"total": total, "estimated": False,
+                        "updated_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+            finally:
+                connection.close()
+
+        return self._cached(("ingest-total", dataset), load)
+
+    def ingest_daily_series(self, dataset: str) -> list[dict]:
+        settings = self._settings
+        if dataset in self._opinion_tables:
+            table = self._opinion_tables[dataset]
+            day = "LEFT(REPLACE(pub_time, '/', '-'), 10)"
+            sql = f"SELECT {day} AS day, COUNT(*) AS total FROM {table} GROUP BY {day}"
+        else:
+            table, day, amount = {
+                "veracity": (settings.mysql_veracity_table, "stat_date", "SUM(sample_count)"),
+                "daily_count": (settings.mysql_daily_count_table, "stat_date", "SUM(opinion_count)"),
+                "volume_warning": (settings.mysql_volume_warning_table, "origin_date", "COUNT(*)"),
+            }[dataset]
+            sql = f"SELECT {day} AS day, {amount} AS total FROM `{settings.mysql_database}`.`{table}` GROUP BY {day}"
+
+        def load():
+            connection = MySQLSource(settings.model_copy(update={
+                "mysql_read_timeout": settings.result_count_timeout_seconds}), self._connect)._conn()
+            try:
+                connection.begin()
+                with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+                    self._run(cursor, sql)
+                    values = {str(row["day"])[:10]: int(row["total"]) for row in cursor.fetchall()}
+                    if dataset == "veracity":
+                        # Only a completed publication with zero samples can establish a missing zero day.
+                        self._run(cursor, f"SELECT stat_date FROM `{settings.mysql_database}`."
+                                  f"`{settings.mysql_publication_table}` WHERE status='published' "
+                                  "AND schema_version=2 AND sample_count=0")
+                        for row in cursor.fetchall():
+                            values.setdefault(str(row["stat_date"])[:10], 0)
+                    for day, total in values.items():
+                        date.fromisoformat(day)
+                        if total < 0:
+                            raise ValueError("Negative ingestion total")
+                    return [{"day": day, "total": total} for day, total in sorted(values.items())]
+            finally:
+                try:
+                    connection.rollback()
+                finally:
+                    connection.close()
+
+        return self._cached(("ingest-daily-series", dataset), load)
 
     def warning_rows(self, start: date | None = None, end: date | None = None) -> list[dict]:
-        conditions, params = [], []
-        value = "CASE WHEN record_type='history' THEN end_date WHEN record_type='forecast' THEN forecast_origin_date END"
-        if start:
-            conditions.append(f"({value}) >= %s")
-            params.append(start.isoformat())
-        if end:
-            conditions.append(f"({value}) < %s")
-            params.append((end + timedelta(days=1)).isoformat())
-        where = " WHERE " + " AND ".join(conditions) if conditions else ""
-        sql = f"SELECT {', '.join('`' + name + '`' for name in WARNING_COLUMNS)} FROM {self._warning_table}"
-        return self._cached(("warning", start, end), lambda: self.query(
-            sql + where + " ORDER BY start_date, id", tuple(params)))
+        """Do not read retired weekly results or their old cache."""
+        return []
 
     def news_rows(self, scope: str, year: int, separator: str, start: date, end: date,
                   conditions: list[str], values: list, size: int, after: list | None = None) -> list[dict]:
@@ -124,7 +309,7 @@ class ResultSource(MySQLSource):
     def table_status(self) -> dict:
         if self._engine is not None:
             tables = {}
-            for key in ("domestic", "overseas", "daily_count", "warning"):
+            for key in ("domestic", "overseas", "daily_count"):
                 raw = meta_get(self._engine, "result_table:" + key)
                 saved = json.loads(raw) if raw else {}
                 tables[key] = (saved if saved.get("identity") == self.ingest_identity() else
@@ -151,8 +336,7 @@ class ResultSource(MySQLSource):
                 tables[scope] = {"rows": int(count[0]["amount"]) if count and count[0]["amount"] is not None else None,
                                  "estimated": True, "first": min(bounds) if bounds else None,
                                  "latest": max(bounds) if bounds else None, "days": None}
-            for key, table, column in (("daily_count", self._daily_count_table, "stat_date"),
-                                       ("warning", self._warning_table, "end_date")):
+            for key, table, column in (("daily_count", self._daily_count_table, "stat_date"),):
                 row = self.query(f"SELECT COUNT(*) AS amount, MIN({column}) AS first, MAX({column}) AS latest, "
                                  f"COUNT(DISTINCT {column}) AS days FROM {table}")[0]
                 tables[key] = {"rows": int(row["amount"]), "estimated": False, "days": int(row["days"]),
@@ -242,13 +426,14 @@ class ResultSource(MySQLSource):
                                            (f"{year:04d}{separator}01{separator}01", f"{year:04d}{separator}12{separator}32"))
                         if found:
                             bounds.append(str(found[0][column])[:10].replace("/", "-"))
-        else:
-            table = self._daily_count_table if dataset == "daily_count" else self._warning_table
-            column = "stat_date" if dataset == "daily_count" else "end_date"
+        elif dataset == "daily_count":
+            table, column = self._daily_count_table, "stat_date"
             row = self.query(f"SELECT MIN({column}) AS first, MAX({column}) AS latest FROM {table}")[0]
             bounds = [str(row[key])[:10] for key in ("first", "latest") if row[key]]
+        else:
+            raise ValueError("Unknown dataset")
         return {"first": min(bounds) if bounds else None, "latest": max(bounds) if bounds else None}
 
     def exact_count(self, dataset: str) -> int:
-        table = {**self._opinion_tables, "daily_count": self._daily_count_table, "warning": self._warning_table}[dataset]
+        table = {**self._opinion_tables, "daily_count": self._daily_count_table}[dataset]
         return int(self.query(f"SELECT COUNT(*) AS amount FROM {table}")[0]["amount"])

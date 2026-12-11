@@ -60,7 +60,8 @@ class MySQLSource:
             "overseas": f"`{settings.mysql_database}`.`{settings.mysql_overseas_table}`",
         }
         self._daily_count_table = f"`{settings.mysql_database}`.`{settings.mysql_daily_count_table}`"
-        self._warning_table = f"`{settings.mysql_warning_database}`.`{settings.mysql_warning_table}`"
+        # Retained only in the cache fingerprint so existing main-database caches stay valid.
+        self._legacy_warning_identity = f"`{settings.mysql_warning_database}`.`{settings.mysql_warning_table}`"
 
     def _conn(self):
         s = self._settings
@@ -71,7 +72,7 @@ class MySQLSource:
     def ingest_identity(self) -> str:
         settings = self._settings
         values = (settings.mysql_host, settings.mysql_port, settings.mysql_user,
-                  self._opinion_tables, self._daily_count_table, self._warning_table)
+                  self._opinion_tables, self._daily_count_table, self._legacy_warning_identity)
         return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
     def _run(self, cur, sql: str, params: tuple | None = None):
@@ -193,18 +194,8 @@ class MySQLSource:
             conn.close()
 
     def fetch_flu_warning(self) -> list[dict]:
-        cols = ", ".join(f"`{c}`" for c in WARNING_COLUMNS)
-        sql = f"SELECT {cols} FROM {self._warning_table} WHERE `is_current` = 1"
-        conn = self._conn()
-        try:
-            cur = conn.cursor()
-            try:
-                self._run(cur, sql)
-                return [dict(zip(WARNING_COLUMNS, r)) for r in cur.fetchall()]
-            finally:
-                cur.close()
-        finally:
-            conn.close()
+        """Compatibility for the old sync runner; the weekly source is retired."""
+        return []
 
     def fetch_daily_count(self) -> Iterator[dict]:
         cols = ", ".join(f"`{c}`" for c in DAILY_COUNT_COLUMNS)

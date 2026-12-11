@@ -16,7 +16,7 @@ from app.sync.monitor import _now
 from app.sync.runner import _Pending, sync_lock
 
 log = logging.getLogger(__name__)
-DATASETS = ("daily_count", "domestic", "overseas", "warning")
+DATASETS = ("daily_count", "domestic", "overseas")
 
 
 def save_table(engine, source, dataset: str, values: dict):
@@ -180,8 +180,6 @@ def refresh_result_days(engine, source, monitor, result, stop=None):
 def refresh_dataset(engine, source, dataset, monitor, result, stop=None):
     bounds = source.date_bounds(dataset)
     save_table(engine, source, dataset, {**bounds, "bounds_at": _now()})
-    if dataset == "warning":
-        return
     start = date.fromisoformat(bounds["first"]) if bounds["first"] else None
     end = date.fromisoformat(bounds["latest"]) if bounds["latest"] else None
     if dataset != "daily_count" and start and end:

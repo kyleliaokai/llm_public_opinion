@@ -66,9 +66,10 @@ def test_mysql_source_only_issues_readonly_sql():
     src = MySQLSource(Settings(sync_enabled=False), connect=lambda **kw: Conn())
     list(src.fetch_opinions("domestic"))
     list(src.fetch_opinions("overseas"))
-    src.fetch_flu_warning()
+    assert src.fetch_flu_warning() == []
     src.count_daily_count()
-    assert len(executed) >= 4
+    assert len(executed) == 3
+    assert all("global_chinese_public_opinion" not in sql for sql in executed)
 
 
 def test_future_dated_row_cannot_hijack_as_of(engine):

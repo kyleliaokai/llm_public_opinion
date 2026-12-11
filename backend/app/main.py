@@ -1,7 +1,8 @@
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 import pymysql
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
 from app.api import meta as meta_api
@@ -46,14 +47,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="舆情多智能体研判平台", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
-    app.state.veracity_cache = QueryCache(engine=engine, namespace="veracity")
-    app.state.overview_warning_cache = QueryCache(engine=engine, namespace="overview-warning")
-    app.state.volume_warning_cache = QueryCache(engine=engine, namespace="volume-warning")
+    app.state.veracity_cache = QueryCache(ttl=settings.result_cache_seconds, engine=engine, namespace="veracity")
+    app.state.overview_warning_cache = QueryCache(ttl=settings.result_cache_seconds, engine=engine, namespace="overview-warning")
+    app.state.volume_warning_cache = QueryCache(ttl=settings.result_cache_seconds, engine=engine, namespace="volume-warning")
     app.state.symptoms_cache = QueryCache(engine=engine, namespace="symptoms")
     app.state.publications = PublicationEvents(engine, settings)
     app.state.results = None if settings.offline else ResultSource(settings, engine=engine)
     app.state.volume = (DirectVolumeProvider(engine, app.state.results) if app.state.results is not None
                         else RealVolumeProvider(engine))
+
+    if settings.query_engine == 'embedded':
+        from app.embedded.store import SnapshotStore
+        from app.embedded.providers import EmbeddedResults, EmbeddedVolume
+        store = SnapshotStore(settings, engine)
+        app.state.results = EmbeddedResults(settings, engine=engine)
+        app.state.volume = EmbeddedVolume(engine)
+        analytical_slots = asyncio.Semaphore(2)
+
+        @app.middleware('http')
+        async def analytical_snapshot(request, call_next):
+            path = request.url.path
+            applies = (path.startswith('/api/overview/') or path.startswith('/api/meta/')
+                       or path in {'/api/warning/volume', '/api/warning/volume/keyword-coverage', '/api/veracity/summary', '/api/veracity/symptoms', '/api/veracity/samples', '/api/opinions',
+                                   '/api/ingest/status', '/api/ingest/coverage', '/api/ingest/country-volume'})
+            if not applies:
+                return await call_next(request)
+            async with analytical_slots:
+                try:
+                    with store.pin():
+                        return await call_next(request)
+                except HTTPException as exc:
+                    return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
 
     @app.exception_handler(pymysql.MySQLError)
     async def database_error(request, exc):

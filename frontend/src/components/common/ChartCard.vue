@@ -54,6 +54,5 @@ defineEmits<{ retry: [] }>()
 .state.err { color: var(--alert); }
 .state button { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 3px 12px; cursor: pointer; color: var(--ink); }
 .loading { position: absolute; inset: 0; background: rgba(255, 255, 255, .6); display: flex; align-items: center; justify-content: center; }
-.spinner { width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: spin .8s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.spinner { width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; }
 </style>

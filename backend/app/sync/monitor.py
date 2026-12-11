@@ -156,7 +156,7 @@ class SyncMonitor:
             details = {key: value for key, value in asdict(result).items() if key in DETAILS}
             error = getattr(result, "error", None)
             if error:
-                if error.startswith(("ValueError: Parquet", "ValueError: 分类", "ValueError: 没有匹配的分类规则", "TimeoutError: 单日分类统计")):
+                if error.startswith(("ValueError: MySQL 分类", "TimeoutError: 单日分类汇总")):
                     details["message"] = error.split(": ", 1)[-1]
                 elif "database is locked" in error or "database table is locked" in error:
                     details["message"] = "本地统计写入繁忙，失败日期将优先重试"

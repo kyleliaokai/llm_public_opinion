@@ -2,8 +2,6 @@ fastapi
 uvicorn[standard]
 sqlalchemy>=2
 pymysql
-paramiko
-pyarrow>=14
 cryptography
 pydantic-settings
 numpy
@@ -11,3 +9,5 @@ apscheduler<4
 pyyaml
 httpx
 pytest
+duckdb==2.0.1
+pyarrow>=18
