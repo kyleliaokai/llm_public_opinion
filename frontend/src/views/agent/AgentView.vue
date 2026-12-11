@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { agentApi, streamChat, type Conversation } from '@/api/agent'
 import { ApiError } from '@/api/client'
 import { copyText } from '@/agent/clipboard'
+import { errorText } from '@/agent/errors'
 import { answerPlainText, renderAnswer } from '@/agent/markdown'
 import { applyChatEvent, newTurn, turnFromMessage, type UiTurn } from '@/agent/reducer'
 import AccessGate from './AccessGate.vue'
@@ -38,10 +39,10 @@ const openingHtml = computed(() => renderAnswer(opening.value, []))
 
 const isUnauthorized = (e: unknown) => e instanceof ApiError && e.status === 401
 const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError'
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 let timers: number[] = []
 let openSeq = 0 // 打开对话时丢弃过期的消息请求
+let stopPending = false // 还没拿到任务号时点了停止：等 meta 带来 task_id 再调停止接口
 
 function lock() {
   gate.value = 'locked'
@@ -69,7 +70,7 @@ async function refreshConvs() {
     status.value = { ok: true, text: 'Dify Chatflow · 已连接' }
   } catch (e) {
     if (isUnauthorized(e)) lock()
-    else status.value = { ok: false, text: message(e) }
+    else status.value = { ok: false, text: errorText(e) }
   }
 }
 
@@ -84,7 +85,7 @@ async function loadMore() {
     hasMore.value = r.data.has_more
   } catch (e) {
     if (isUnauthorized(e)) lock()
-    else ElMessage.error(`加载对话失败：${message(e)}`)
+    else ElMessage.error(`加载对话失败：${errorText(e)}`)
   } finally {
     loadingMore.value = false
   }
@@ -100,7 +101,7 @@ async function loadParameters(): Promise<string | null> {
       : []
     return null
   } catch (e) {
-    if (!isUnauthorized(e)) return message(e)
+    if (!isUnauthorized(e)) return errorText(e)
     lock()
     return null
   }
@@ -124,6 +125,7 @@ async function send(q?: string) {
   if (!text || running.value || loadingMsgs.value) return
   if (q === undefined) input.value = ''
   stopping.value = false
+  stopPending = false
   const turn = reactive(newTurn(text))
   turns.value.push(turn)
   selectedKey.value = turn.key
@@ -135,7 +137,13 @@ async function send(q?: string) {
     for await (const ev of streamChat(text, activeCid.value, ctrl.signal)) {
       if (ctrl.signal.aborted) return
       applyChatEvent(turn, ev)
-      if (ev.event === 'meta' && !activeCid.value) activeCid.value = ev.data.conversation_id
+      if (ev.event === 'meta') {
+        if (!activeCid.value) activeCid.value = ev.data.conversation_id
+        if (stopPending) {
+          stopPending = false
+          void requestStop(turn, ev.data.task_id, ctrl)
+        }
+      }
       // 回答到达时，若用户没往上翻，把这一轮滚到顶部，从回答开头读起
       if (!anchored && (ev.event === 'answer' || ev.event === 'answer_replace' || ev.event === 'end')) {
         anchored = true
@@ -159,32 +167,42 @@ async function send(q?: string) {
       turn.error = '访问凭证已失效，请重新输入访问码后重试'
       lock()
     } else {
-      turn.error = message(e)
+      turn.error = errorText(e)
     }
   } finally {
-    if (controller.value === ctrl) controller.value = null
+    if (controller.value === ctrl) {
+      controller.value = null
+      stopPending = false // 没等到 meta 就结束或出错时，待停止随本轮一起作废
+    }
   }
 }
 
-async function stop() {
+function stop() {
   const turn = turns.value.at(-1)
-  const ctrl = controller.value
-  if (!turn || !ctrl || stopping.value) return
-  if (!turn.taskId) {
-    ctrl.abort()
-    controller.value = null
-    turn.status = 'stopped'
-    turn.progress = null
-    return
-  }
-  // 停止请求成功后等流里的 end（status 为 stopped）收尾，按钮保持禁用到本轮结束
-  stopping.value = true
+  if (!turn || !controller.value || stopping.value) return
+  stopping.value = true // 按钮显示「正在停止…」并保持禁用到本轮结束
+  if (turn.taskId) void requestStop(turn, turn.taskId)
+  else stopPending = true
+}
+
+/**
+ * 调停止接口，之后由流里的 end（status 为 stopped）收尾。
+ * fallback 表示这是 meta 之前点的停止：接口失败时退回到中止请求并标为已停止。
+ */
+async function requestStop(turn: UiTurn, taskId: string, fallback?: AbortController) {
   try {
-    await agentApi.stop(turn.taskId)
+    await agentApi.stop(taskId)
   } catch (e) {
-    stopping.value = false
     if (isUnauthorized(e)) lock()
-    else ElMessage.error(`停止失败：${message(e)}`)
+    else ElMessage.error(`停止失败：${errorText(e)}`)
+    if (fallback && controller.value === fallback) {
+      fallback.abort()
+      controller.value = null
+      turn.status = 'stopped'
+      turn.progress = null
+    } else {
+      stopping.value = false
+    }
   }
 }
 
@@ -214,7 +232,7 @@ async function openConv(id: string) {
   } catch (e) {
     if (seq !== openSeq) return
     if (isUnauthorized(e)) lock()
-    else ElMessage.error(`打开对话失败：${message(e)}`)
+    else ElMessage.error(`打开对话失败：${errorText(e)}`)
   } finally {
     if (seq === openSeq) loadingMsgs.value = false
   }
@@ -239,7 +257,7 @@ async function feedback(t: UiTurn, rating: 'like' | 'dislike' | null, content?: 
   } catch (e) {
     t.feedback = prev
     if (isUnauthorized(e)) lock()
-    else ElMessage.error(`反馈失败：${message(e)}`)
+    else ElMessage.error(`反馈失败：${errorText(e)}`)
   }
 }
 
@@ -262,7 +280,7 @@ onMounted(async () => {
       return
     }
   } catch (e) {
-    status.value = { ok: false, text: message(e) }
+    status.value = { ok: false, text: errorText(e) }
   }
   await enter()
 })
@@ -308,7 +326,7 @@ onBeforeUnmount(() => {
           v-model="input" rows="2" placeholder="输入问题，Enter 发送，Shift + Enter 换行"
           @keydown.enter.exact="onEnter"
         ></textarea>
-        <button v-if="running" class="send stop" :disabled="stopping" @click="stop">停止</button>
+        <button v-if="running" class="send stop" :disabled="stopping" @click="stop">{{ stopping ? '正在停止…' : '停止' }}</button>
         <button class="send" :disabled="running || loadingMsgs || !input.trim()" @click="send()">发送</button>
       </div>
     </section>

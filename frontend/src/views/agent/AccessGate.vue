@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { agentApi } from '@/api/agent'
+import { errorText } from '@/agent/errors'
 import { ApiError } from '@/api/client'
 
 const emit = defineEmits<{ passed: [] }>()
@@ -18,7 +19,7 @@ async function submit() {
     emit('passed')
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) error.value = '访问码不正确'
-    else error.value = e instanceof Error ? e.message : String(e)
+    else error.value = errorText(e)
   } finally {
     busy.value = false
   }

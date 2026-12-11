@@ -44,19 +44,16 @@ const emptyText = computed(() => {
 // 回答已结束但节点仍是 running（本地中止、连接中断）时，按已停止显示
 const stateOf = (n: TraceNode) => (n.status === 'running' && !live.value ? 'stopped' : n.status)
 
-const openNodes = reactive(new Set<string>())
-const toggledFields = reactive(new Set<string>())
+// 用户点过就以点击为准，否则用默认值
+const nodeChoice = reactive(new Map<string, boolean>())
+const fieldChoice = reactive(new Map<string, boolean>())
 
-function toggle(set: Set<string>, k: string) {
-  if (set.has(k)) set.delete(k)
-  else set.add(k)
-}
+// 大模型节点有输出后默认展开，直接看到它写的文字；其余节点点开才看输出
+const nodeOpen = (n: TraceNode) => nodeChoice.get(n.id) ?? (n.node_type === 'llm' && Object.keys(n.outputs).length > 0)
 
-// 大模型节点默认只展开它写的文字，其他字段收起；其余节点的字段默认展开
-function fieldOpen(n: TraceNode, key: string): boolean {
-  const byDefault = n.node_type !== 'llm' || key === 'text'
-  return toggledFields.has(`${n.id}:${key}`) ? !byDefault : byDefault
-}
+// 大模型节点只展开 text，其他字段收起；其余节点的字段全部展开
+const fieldOpen = (n: TraceNode, key: string) =>
+  fieldChoice.get(`${n.id}:${key}`) ?? (n.node_type !== 'llm' || key === 'text')
 
 // 运行中新节点出现时，若停留在底部则跟随滚动
 const panel = ref<HTMLElement>()
@@ -76,17 +73,17 @@ watch(() => nodes.value.length, () => {
       <li v-for="n in nodes" :key="n.id" :class="stateOf(n)">
         <span class="n"><i></i></span>
         <div class="body">
-          <button class="row" :aria-expanded="openNodes.has(n.id)" @click="toggle(openNodes, n.id)">
+          <button class="row" :aria-expanded="nodeOpen(n)" @click="nodeChoice.set(n.id, !nodeOpen(n))">
             <b>{{ n.title }}</b>
             <span class="tag">{{ typeLabel(n.node_type) }}</span>
             <em v-if="n.elapsed_s !== null" class="t num">{{ n.elapsed_s.toFixed(1) }} s</em>
           </button>
           <small v-if="n.progress" class="prog">{{ n.progress }}</small>
           <small v-if="n.error" class="err">{{ n.error }}</small>
-          <div v-if="openNodes.has(n.id)" class="outs">
-            <span v-if="!Object.keys(n.outputs).length" class="empty-out">没有输出</span>
+          <div v-if="nodeOpen(n)" class="outs">
+            <span v-if="!Object.keys(n.outputs).length" class="empty-out">{{ n.status === 'running' ? '运行中，暂无输出' : '没有输出' }}</span>
             <div v-for="(v, k) in n.outputs" :key="k" class="field">
-              <button class="key" @click="toggle(toggledFields, `${n.id}:${k}`)">
+              <button class="key" @click="fieldChoice.set(`${n.id}:${k}`, !fieldOpen(n, k))">
                 <i :class="{ on: fieldOpen(n, k) }"></i>{{ k }}<small v-if="!v">空</small>
               </button>
               <pre v-if="v && fieldOpen(n, k)">{{ formatOutput(v).text }}</pre>
