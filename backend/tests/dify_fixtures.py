@@ -88,3 +88,18 @@ class FakeDify:
                 headers["content-disposition"] = "attachment; filename=report.docx"
             return httpx.Response(200, content=b"PNGDATA", headers=headers)
         return httpx.Response(404, json={"message": "not found"})
+
+
+def broken_transport(after_events: int) -> httpx.MockTransport:
+    """先输出 chat_ok.sse 的前 N 个 data 事件（不含 ping），再抛 httpx.ReadError 的传输层。"""
+    blocks = [b for b in sse_bytes("chat_ok.sse").decode("utf-8").split("\n\n") if b.startswith("data:")]
+    head = "".join(b + "\n\n" for b in blocks[:after_events]).encode("utf-8")
+
+    class _Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield head
+            raise httpx.ReadError("boom")
+
+    return httpx.MockTransport(
+        lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_Stream())
+    )
