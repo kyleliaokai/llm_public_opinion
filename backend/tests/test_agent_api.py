@@ -13,6 +13,7 @@ from tests.dify_fixtures import BASE_URL, FIXTURES, FakeDify
 CID = "648a0831-9f7d-42f4-9f57-3719798a78e5"
 MID = "c3d38796-5ba3-48eb-b6ed-2a244cbc2d74"
 PNG_ID = "cb9b3aaa-9f1a-4939-996c-beebf5bfc60c"
+TASK = "55555555-5555-5555-5555-555555555555"
 DOCX_ID = "42e672cc-742c-4482-bf16-19c455630ddb"
 
 
@@ -178,11 +179,11 @@ def test_path_params_must_be_uuid_shaped(api):
 
 def test_stop_feedback_and_dify_errors(api):
     c, fake = api
-    assert c.post("/api/agent/stop", json={"task_id": "t1"}).json() == {"ok": True}
-    assert c.post(f"/api/agent/messages/{MID}/feedback", json={"rating": "like", "content": None}).json() == {"ok": True}
+    assert c.post("/api/agent/stop", json={"task_id": TASK}).json()["data"] == {"ok": True}
+    assert c.post(f"/api/agent/messages/{MID}/feedback", json={"rating": "like", "content": None}).json()["data"] == {"ok": True}
     assert c.post(f"/api/agent/messages/{MID}/feedback", json={"rating": None, "content": None}).status_code == 200
     paths = [x.url.path for x in fake.calls]
-    assert "/v1/chat-messages/t1/stop" in paths and f"/v1/messages/{MID}/feedbacks" in paths
+    assert f"/v1/chat-messages/{TASK}/stop" in paths and f"/v1/messages/{MID}/feedbacks" in paths
 
     err = httpx.Response(404, json={"message": "no such message"})
     c.app.state.dify._client._transport = httpx.MockTransport(lambda r: err)
@@ -193,7 +194,7 @@ def test_stop_feedback_and_dify_errors(api):
         raise httpx.ConnectError("down")
 
     c.app.state.dify._client._transport = httpx.MockTransport(boom)
-    r = c.post("/api/agent/stop", json={"task_id": "t1"})
+    r = c.post("/api/agent/stop", json={"task_id": TASK})
     assert r.status_code == 502 and r.json()["detail"].startswith("Dify：")
 
 
@@ -207,3 +208,10 @@ def test_chat_validates_query(api):
     c, _ = api
     assert c.post("/api/agent/chat", json={"query": "", "conversation_id": None}).status_code == 422
     assert c.post("/api/agent/chat", json={"query": "a" * 2001, "conversation_id": None}).status_code == 422
+
+
+def test_stop_rejects_traversal_task_id(api):
+    c, fake = api
+    r = c.post("/api/agent/stop", json={"task_id": "x/../../conversations/abc/name#"})
+    assert r.status_code == 404
+    assert not any(x.url.path.endswith("/stop") for x in fake.calls)

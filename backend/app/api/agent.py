@@ -190,16 +190,17 @@ async def chat(body: ChatBody, request: Request, dify: DifyClient = Depends(get_
 
 
 @router.post("/stop")
-async def stop(body: StopBody, dify: DifyClient = Depends(get_dify)):
+async def stop(body: StopBody, request: Request, dify: DifyClient = Depends(get_dify)):
+    _check_ids(body.task_id)
     await _call(dify.stop(body.task_id))
-    return {"ok": True}
+    return _env(request, {"ok": True})
 
 
 @router.post("/messages/{mid}/feedback")
-async def feedback(mid: str, body: FeedbackBody, dify: DifyClient = Depends(get_dify)):
+async def feedback(mid: str, body: FeedbackBody, request: Request, dify: DifyClient = Depends(get_dify)):
     _check_ids(mid)
     await _call(dify.feedback(mid, body.rating, body.content))
-    return {"ok": True}
+    return _env(request, {"ok": True})
 
 
 def _same_origin(dify: DifyClient, url: str) -> bool:

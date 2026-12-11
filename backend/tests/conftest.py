@@ -74,6 +74,7 @@ def client(synced_engine, tmp_path):
             agent_db_path=str(tmp_path / "agent.db"),
             dify_base_url="",
             dify_api_key="",
+            dify_user="test",
             agent_access_code="",
             agent_session_secret="",
         )
