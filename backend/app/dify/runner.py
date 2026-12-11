@@ -63,6 +63,9 @@ async def run_chat(
                 push(state.fail("Dify 连接意外结束"))
         except DifyError as e:
             push(state.fail(f"Dify：{e.message}"))
+        except asyncio.CancelledError:
+            state.fail("服务中断，运行未完成")  # 无人监听，不必 emit；已结束则 fail 为空操作
+            raise
     finally:
         if state.meta.get("message_id"):
             save_trace(engine, state.trace_record())

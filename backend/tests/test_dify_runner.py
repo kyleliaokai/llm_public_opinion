@@ -68,3 +68,30 @@ def test_first_queries_upsert_and_cache_ttl(tmp_path):
     assert cache.get("f", now=339) == ("u", "n") and cache.get("f", now=341) is None
     cache.put("g", "u", now=0); cache.drop("g")
     assert cache.get("g", now=1) is None
+
+
+async def test_cancelled_run_is_saved_as_failed(tmp_path):
+    import anyio
+
+    from tests.dify_fixtures import sse_bytes
+
+    blocks = [b for b in sse_bytes("chat_ok.sse").decode("utf-8").split("\n\n") if b.startswith("data:")]
+    head = "".join(b + "\n\n" for b in blocks[:6]).encode("utf-8")
+
+    class _Hang(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield head
+            await anyio.Event().wait()
+
+    t = httpx.MockTransport(lambda r: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_Hang()))
+    eng = make_agent_engine(str(tmp_path / "a.db")); tasks = set()
+    q = start_chat(DifyClient(BASE_URL, "k", "u", t), eng, FileUrlCache(), tasks, "问", None)
+    first = await q.get()
+    assert first[0] == "meta"
+    (task,) = tasks
+    await asyncio.sleep(0.05)  # 让前几个事件都被消费，流停在阻塞处
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    rec = load_traces(eng, [first[1]["message_id"]])[first[1]["message_id"]]
+    assert rec["status"] == "failed" and rec["nodes"][-1]["status"] == "failed"
