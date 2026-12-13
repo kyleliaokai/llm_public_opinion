@@ -27,8 +27,28 @@ export async function apiGet<T>(path: string, params?: Params): Promise<Envelope
   let body: any = null
   try { body = await res.json() } catch { /* non-JSON error page */ }
   if (!res.ok) {
-    const detail = typeof body?.detail === 'string' ? body.detail : `请求失败（${res.status}）`
-    throw new ApiError(res.status, detail)
+    throw new ApiError(res.status, detailOf(body, res.status))
   }
   return body as Envelope<T>
+}
+
+/** 不带演示模式头的请求，供智能体接口使用；非 2xx 抛 ApiError(status, detail)。 */
+export async function apiRequest<T>(path: string, init?: RequestInit): Promise<Envelope<T>> {
+  const res = await fetch(path, { ...init, headers: { Accept: 'application/json', ...init?.headers } })
+  let body: any = null
+  try { body = await res.json() } catch { /* non-JSON error page */ }
+  if (!res.ok) throw new ApiError(res.status, detailOf(body, res.status))
+  return body as Envelope<T>
+}
+
+export function detailOf(body: any, status: number): string {
+  return typeof body?.detail === 'string' ? body.detail : `请求失败（${status}）`
+}
+
+export function apiPost<T>(path: string, body: unknown): Promise<Envelope<T>> {
+  return apiRequest<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }

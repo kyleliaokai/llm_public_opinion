@@ -111,7 +111,10 @@ def test_real_outbreak_is_flagged_as_surge(tmp_path):
     init_schema(e)
     seed_dicts(e, SEEDS_DIR)
     run_sync(e, FakeSource(DOMESTIC + OUTBREAK, OVERSEAS, WARNING))
-    with TestClient(create_app(Settings(sync_enabled=False, local_db_path=path))) as c:
+    with TestClient(create_app(Settings(
+        sync_enabled=False, local_db_path=path, agent_db_path=str(tmp_path / "agent.db"),
+        dify_base_url="", dify_api_key="", dify_user="test", agent_access_code="", agent_session_secret="test-secret",
+    ))) as c:
         before = c.get("/api/overview/surges", params={"pathogens": "chikungunya", "country": "CHN", "end": "2025-07-12"}).json()["data"]
         after = c.get("/api/overview/surges", params={"pathogens": "chikungunya", "country": "CHN", "end": "2025-07-21"}).json()["data"]
     assert not any(s["province"] == "440000" for s in before)

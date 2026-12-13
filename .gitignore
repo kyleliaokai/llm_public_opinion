@@ -22,3 +22,4 @@ scripts/.cache/
 frontend/test-results/
 frontend/playwright-report/
 backend/local.db.sync.lock
+backend/agent.db*
