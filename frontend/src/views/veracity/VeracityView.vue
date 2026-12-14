@@ -73,6 +73,8 @@ async function loadSamples(signal: AbortSignal) {
 const samples = useAsync(loadSamples, () => [filters.params(), labelFilter.value, cursors.value],
   { datasets: ['domestic', 'overseas', 'veracity'], enabled: veracityEnabled }, { enabled: veracityEnabled })
 const shownSamples = computed(() => samples.data.value?.items ?? [])
+const sampleNote = computed(() => samples.meta.value?.note?.split('；')
+  .filter(note => !note.includes('样本来自 MySQL 新闻表')).join('；') || undefined)
 function nextPage() {
   const cursor = samples.data.value?.next_cursor
   if (cursor && !samples.loading.value) cursors.value = [...cursors.value, cursor]
@@ -172,8 +174,8 @@ function investigate(l: (typeof LEADS)[number]) {
         </ChartCard>
       </div>
 
-      <ChartCard title="判定样本" subtitle="" source="real"
-        :loading="samples.loading.value" :has-data="!!shownSamples.length" :error="samples.error.value" :note="samples.meta.value?.note" @retry="samples.reload()">
+      <ChartCard title="判定样本" :subtitle="labelFilter === 'all' ? '三类混合展示' : ''" source="real"
+        :loading="samples.loading.value" :has-data="!!shownSamples.length" :error="samples.error.value" :note="sampleNote" @retry="samples.reload()">
         <template #actions>
           <div class="seg">
             <button :class="{ on: labelFilter === 'all' }" @click="labelFilter = 'all'">全部</button>

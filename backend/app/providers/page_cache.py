@@ -41,6 +41,8 @@ class PageQueryCache:
                str(self.settings.as_of_override), self.settings.offline, today,
                request.url.path, [(name, request.query_params.getlist(name))
                                   for name in sorted(request.query_params)])
+        if request.url.path == '/api/veracity/samples':
+            key += ('balanced-samples-v1',)
         return hashlib.sha256(repr(key).encode()).hexdigest()
 
     def _read(self, key):
