@@ -23,3 +23,32 @@ frontend/test-results/
 frontend/playwright-report/
 backend/local.db.sync.lock
 backend/agent.db*
+
+backend/locks/
+backend/logs/
+
+# local IDE settings and package caches
+.idea/
+.pnpm-store/
+
+# temporary test artifacts
+.pytest_cache/
+.pytest-*/
+pytest-cache-files-*/
+.volume-warning-stage/
+backend/.test-tmp-volume-*/
+backend/.test-tmp-analytics-*/
+backend/analytics-snapshots/
+backend/analytics-snapshots*/
+backend/.test-tmp-*/
+backend/*.log
+*.duckdb
+*.duckdb.wal
+
+# local diagnostics and generated reports
+docs/performance/
+scripts/audit_*_live.py
+scripts/audit_browser_performance.py
+*.tsbuildinfo
+.coverage
+htmlcov/

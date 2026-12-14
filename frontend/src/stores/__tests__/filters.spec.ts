@@ -10,15 +10,22 @@ describe('filters store', () => {
     f.applyQuery({ pathogens: 'influenza,rsv', country: 'CHN', province: '440000', range: '90d' }, '2026-09-11')
     expect(f.start).toBe('2026-06-14')
     expect(f.end).toBe('2026-09-11')
-    expect(f.toQuery()).toEqual({ pathogens: 'influenza,rsv', country: 'CHN', province: '440000', range: '90d' })
+    expect(f.toQuery()).toEqual({ pathogens: 'influenza,rsv', country: 'CHN', province: '440000' })
   })
 
-  it('defaults to last 30 days and empty query', () => {
+  it('defaults to last 90 days and empty query', () => {
     const f = useFiltersStore()
     f.applyQuery({}, '2026-09-11')
-    expect([f.start, f.end]).toEqual(['2026-08-13', '2026-09-11'])
-    expect(f.preset).toBe('30d')
+    expect([f.start, f.end]).toEqual(['2026-06-14', '2026-09-11'])
+    expect(f.preset).toBe('90d')
     expect(f.toQuery()).toEqual({})
+  })
+
+  it('preserves an explicit 30-day range in shared links', () => {
+    const f = useFiltersStore()
+    f.applyQuery({ range: '30d' }, '2026-09-11')
+    expect([f.start, f.end]).toEqual(['2026-08-13', '2026-09-11'])
+    expect(f.toQuery()).toEqual({ range: '30d' })
   })
 
   it('clears province when country leaves CHN', () => {
@@ -46,7 +53,7 @@ describe('filters store', () => {
   it('params drops province outside China and joins pathogens', () => {
     const f = useFiltersStore()
     f.applyQuery({ pathogens: 'covid19', country: 'USA', province: '440000' }, '2026-09-11')
-    expect(f.params()).toEqual({ pathogens: 'covid19', country: 'USA', province: undefined, start: '2026-08-13', end: '2026-09-11' })
+    expect(f.params()).toEqual({ pathogens: 'covid19', country: 'USA', province: undefined, start: '2026-06-14', end: '2026-09-11' })
   })
 
   it('drops codes the dictionary no longer knows and reports them', () => {

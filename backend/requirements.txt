@@ -9,3 +9,5 @@ apscheduler<4
 pyyaml
 httpx
 pytest
+duckdb==2.0.1
+pyarrow>=18

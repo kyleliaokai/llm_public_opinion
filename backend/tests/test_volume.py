@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy import insert
@@ -77,3 +77,155 @@ def test_cube_cache_keeps_one_entry_per_engine(engine):
     v.total(F30)
     url = str(engine.url)
     assert sum(1 for k in vol._CACHE if k[0] == url) == 1
+
+
+@pytest.fixture
+def mem_counts():
+    counts = {}
+    for year, peak in ((2020, 100), (2021, 200)):
+        cursor = date.fromisocalendar(year, 40, 1)
+        end = date.fromisocalendar(year + 1, 40, 1)
+        week = 0
+        while cursor < end:
+            value = peak if 15 <= week < 25 else 10
+            for offset in range(7):
+                counts[(cursor + timedelta(days=offset)).isoformat()] = value
+            cursor += timedelta(days=7)
+            week += 1
+    return counts
+
+
+@pytest.mark.parametrize("current,grade", [(100, 1), (101, 2), (200, 2), (201, 3),
+                                         (300, 3), (301, 4), (400, 4), (401, 5)])
+def test_mem_five_grades_do_not_require_weekly_growth(current, grade):
+    from app.analytics.volume_warning import classify_week
+
+    state = classify_week(current, 1000, [100, 200, 300, 400])
+    assert state["warning_grade"] == grade
+    assert state["level"] == ("normal" if grade == 1 else "alert")
+    assert state["weekly_change"] < 0
+
+
+def test_mem_reference_point_intervals(mem_counts):
+    from math import exp, log
+    from statistics import NormalDist, mean, stdev
+
+    from app.analytics.volume_warning import epidemic_period, mem_threshold
+
+    assert epidemic_period(tuple([70] * 15 + [700] * 10 + [70] * 27)) == (15, 25)
+    result = mem_threshold(mem_counts, date(2023, 1, 1))
+    assert result["training_seasons"] == [2020, 2021]
+    assert result["alert_threshold"] == result["baseline"] == 70
+    logarithms = [log(700)] * 10 + [log(1400)] * 10
+    expected = [exp(mean(logarithms) + NormalDist().inv_cdf(level) * stdev(logarithms))
+                for level in (0.40, 0.90, 0.975)]
+    assert result["intensity_thresholds"] == pytest.approx(expected)
+    assert result["thresholds"] == pytest.approx([70, *expected])
+    assert all(left < right for left, right in zip(result["thresholds"], result["thresholds"][1:]))
+
+
+def test_level_two_starts_above_baseline_for_every_series(mem_counts):
+    from app.analytics.volume_warning import classify_week, mem_threshold
+    reference = mem_threshold(mem_counts, date(2023, 1, 1))
+    baseline = reference['baseline']
+    assert classify_week(baseline, None, reference['thresholds'])['warning_grade'] == 1
+    assert classify_week(baseline + 1, None, reference['thresholds'])['warning_grade'] == 2
+    assert all(left < right for left, right in zip(reference['thresholds'], reference['thresholds'][1:]))
+
+
+def test_variable_baseline_keeps_a_meaningful_level_two_range():
+    from statistics import NormalDist, mean, stdev
+    from app.analytics.volume_warning import _mem_boundaries, classify_week
+    pre = [10, 20, 1000]
+    reference = _mem_boundaries(pre, [50, 70, 100])
+    original_entry = mean(pre) + NormalDist().inv_cdf(.95) * stdev(pre)
+    assert reference['thresholds'][0] == pytest.approx(mean(pre))
+    assert reference['thresholds'][1] >= original_entry - 1e-6
+    assert classify_week(500, None, reference['thresholds'])['warning_grade'] == 2
+    assert all(left < right for left, right in zip(reference['thresholds'], reference['thresholds'][1:]))
+
+
+def test_level_two_starts_immediately_above_series_baseline(mem_counts):
+    from app.analytics.volume_warning import classify_week, mem_threshold
+    reference = mem_threshold(mem_counts, date(2023, 1, 1))
+    boundary = reference['baseline']
+    assert classify_week(boundary, None, reference['thresholds'])['warning_grade'] == 1
+    assert classify_week(boundary + 1, None, reference['thresholds'])['warning_grade'] == 2
+
+
+def test_mem_marks_incomplete_history_as_provisional(mem_counts):
+    from app.analytics.volume_warning import mem_threshold
+
+    missing = dict(mem_counts)
+    missing.pop("2021-01-01")
+    assert len(mem_threshold(missing, date(2023, 1, 1))["thresholds"]) == 4
+    assert mem_threshold(missing, date(2023, 1, 1))["threshold_provisional"]
+    assert mem_threshold(mem_counts, date(2022, 1, 1))["threshold_provisional"]
+    missing["2021-01-01"] = 0
+    assert len(mem_threshold(missing, date(2023, 1, 1))["thresholds"]) == 4
+    assert not mem_threshold(missing, date(2023, 1, 1))["threshold_provisional"]
+
+
+def test_mem_history_never_uses_current_or_future_seasons(mem_counts):
+    from app.analytics.volume_warning import mem_threshold
+
+    expected = mem_threshold(mem_counts, date(2023, 1, 1))
+    changed = {**mem_counts, "2023-01-01": 10000000, "2025-01-01": 10000000}
+    assert mem_threshold(changed, date(2023, 1, 1)) == expected
+    assert mem_threshold(mem_counts, date(2022, 10, 3)) == expected
+
+
+def test_mem_forecast_keeps_origin_thresholds(mem_counts):
+    from app.analytics.volume_warning import analyse, classify_week, mem_threshold
+
+    thresholds = mem_threshold(mem_counts, date(2023, 1, 1))
+    result = analyse([1000] * 14 + [100] * 14, thresholds)
+    assert len(result["forecast"]) == 14
+    assert result["forecast_threshold"] == thresholds["alert_threshold"]
+    for point in result["forecast"]:
+        expected = classify_week(point["weekly_value"], point["previous_week_value"], thresholds["thresholds"])
+        assert point["warning_grade"] == expected["warning_grade"]
+        assert point["level"] == "alert"
+    insufficient = analyse([100] * 28, mem_threshold({}, date(2023, 1, 1)))
+    assert len(insufficient["forecast"]) == 14
+    assert all(point["warning_grade"] is None and point["level"] == "insufficient"
+               for point in insufficient["forecast"])
+
+
+def test_mem_series_scale_independently(mem_counts):
+    from app.analytics.volume_warning import mem_threshold
+
+    first = mem_threshold(mem_counts, date(2023, 1, 1))
+    second = mem_threshold({day: value * 3 for day, value in mem_counts.items()}, date(2023, 1, 1))
+    assert second["thresholds"] == pytest.approx([value * 3 for value in first["thresholds"]])
+
+
+def test_mem_provider_history_forecast_and_cache(mem_counts):
+    from sqlalchemy import create_engine, select
+
+    from app.providers.volume_warning import volume_warning
+    from app.store.db import init_schema
+    from app.store.schema import daily_count, volume_warning_run
+
+    database = create_engine("sqlite:///:memory:")
+    init_schema(database)
+    counts = dict(mem_counts)
+    cursor = date(2022, 10, 3)
+    while cursor <= date(2023, 1, 1):
+        counts[cursor.isoformat()] = 100
+        cursor += timedelta(days=1)
+    with database.begin() as connection:
+        connection.execute(daily_count.insert(), [{"stat_date": day, "keyword": "流感", "country_iso3": "CHN",
+                                                  "opinion_count": value} for day, value in counts.items()])
+    filters = Filters((), "CHN", None, date(2022, 12, 20), date(2023, 1, 1))
+    result = volume_warning(database, None, filters, today=date(2023, 1, 2), explicit_range=True, keyword="流感")
+    item = result["items"][0]
+    assert item["training_seasons"] == [2020, 2021]
+    assert len(item["history"]) == 13
+    assert len(item["forecast"]) == 14
+    assert all(point["warning_grade"] >= 2 for point in item["history"] + item["forecast"])
+    assert result["watch_count"] == 0
+    assert result == volume_warning(database, None, filters, today=date(2023, 1, 2), explicit_range=True, keyword="流感")
+    with database.connect() as connection:
+        assert len(connection.execute(select(volume_warning_run)).all()) == 1
+    database.dispose()
