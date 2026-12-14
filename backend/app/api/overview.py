@@ -1,3 +1,4 @@
+from app.api.deps import get_results, get_volume
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -57,7 +58,7 @@ def warning_carousel(request: Request, ctx: FilterContext = Depends(parse_filter
     keywords = tuple(sorted({p['name_zh'] for code, p in pathogens.items()
                              if not f.pathogens or code in f.pathogens}))
     origin = min(f.end, datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=1))
-    rows = request.app.state.results.volume_warning_country_forecasts(f.country, f.province, keywords, origin)
+    rows = get_results(request).volume_warning_country_forecasts(f.country, f.province, keywords, origin)
     items = []
     for row in rows:
         payload = json.loads(row['payload']) if isinstance(row['payload'], str) else row['payload']
@@ -75,7 +76,7 @@ def warning_carousel(request: Request, ctx: FilterContext = Depends(parse_filter
 
 @router.get("/kpis")
 def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    v: VolumeProvider = request.app.state.volume
+    v: VolumeProvider = get_volume(request)
     f = ctx.filters
     cnames, pnames, _ = _names(request)
     buckets = _buckets(f)
@@ -85,7 +86,7 @@ def kpis(request: Request, ctx: FilterContext = Depends(parse_filters)):
     place = pnames.get(f.province) or cnames.get(f.country) if f.country else None
     try:
         warnings = published_forecast_warning(request.app.state.engine, request.app.state.settings,
-                                              request.app.state.results, f, request.app.state.overview_warning_cache)
+                                              get_results(request), f, request.app.state.overview_warning_cache)
         warning_note = warnings.get("reason")
     except (HTTPException, pymysql.MySQLError):
         warnings = {"items": []}
@@ -147,7 +148,7 @@ def _surge_flags(rows: list[dict], key: str) -> set[str]:
 
 @router.get("/world")
 def world(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    v: VolumeProvider = request.app.state.volume
+    v: VolumeProvider = get_volume(request)
     f = replace(ctx.filters, country=None, province=None)
     cnames, _, _ = _names(request)
     values = {iso: x for iso, x in v.by_country(f).items() if x > 0}
@@ -160,7 +161,7 @@ def world(request: Request, ctx: FilterContext = Depends(parse_filters)):
 
 @router.get("/china")
 def china(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    v: VolumeProvider = request.app.state.volume
+    v: VolumeProvider = get_volume(request)
     f = replace(ctx.filters, country="CHN", province=None)
     _, pnames, _ = _names(request)
     values = {code: x for code, x in v.by_province(f).items() if x > 0}
@@ -173,7 +174,7 @@ def china(request: Request, ctx: FilterContext = Depends(parse_filters)):
 
 @router.get("/trend")
 def trend(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    v: VolumeProvider = request.app.state.volume
+    v: VolumeProvider = get_volume(request)
     f = ctx.filters
     _, _, pmeta = _names(request)
     dates, series = v.daily(f)
@@ -202,7 +203,7 @@ def trend(request: Request, ctx: FilterContext = Depends(parse_filters)):
 
 @router.get("/surges")
 def surges(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    v: VolumeProvider = request.app.state.volume
+    v: VolumeProvider = get_volume(request)
     f = ctx.filters
     cnames, pnames, pmeta = _names(request)
     if f.country == "CHN":

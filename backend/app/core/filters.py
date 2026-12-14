@@ -31,11 +31,11 @@ def parse_filters(
     end: date | None = None,
 ) -> FilterContext:
     # imported here to avoid a circular import (deps -> providers -> filters)
-    from app.api.deps import get_as_of
+    from app.api.deps import get_as_of, get_results
     from app.dicts.repo import list_countries, list_pathogens, list_provinces
 
     engine = request.app.state.engine
-    as_of = get_as_of(engine, request.app.state.settings, request.app.state.results)
+    as_of = get_as_of(engine, request.app.state.settings, get_results(request))
     notes: list[str] = []
 
     end = end or as_of

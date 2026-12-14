@@ -1,3 +1,4 @@
+from app.api.deps import get_results
 import asyncio
 import json
 from datetime import date
@@ -17,13 +18,13 @@ router = APIRouter(prefix="/api/ingest", tags=["ingest"])
 
 @router.get("/country-volume")
 def countries(request: Request):
-    data = country_volume(request.app.state.engine, request.app.state.results, None, None)
+    data = country_volume(request.app.state.engine, get_results(request), None, None)
     return envelope(data, source="real", as_of=data["end"])
 
 
 @router.get("/coverage")
 def coverage(request: Request, start: date | None = None, end: date | None = None):
-    data = query_coverage(request.app.state.results, start, end)
+    data = query_coverage(get_results(request), start, end)
     return envelope(data, source="real", as_of=date.today())
 
 
@@ -65,7 +66,7 @@ def versions(request: Request):
 
 @router.get("/status")
 def status(request: Request, log_limit: int = Query(20, ge=1, le=50)):
-    data = query_ingest(request.app.state.engine, request.app.state.settings, log_limit, request.app.state.results)
+    data = query_ingest(request.app.state.engine, request.app.state.settings, log_limit, get_results(request))
     return envelope(data, source="real", as_of=date.today())
 
 

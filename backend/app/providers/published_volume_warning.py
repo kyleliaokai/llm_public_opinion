@@ -11,6 +11,7 @@ from app.analytics.volume_publication import regrade_history
 from app.core.date_ranges import latest_three_years
 from app.dicts.repo import list_pathogens
 from app.dicts.volume_keywords import DICTIONARY_VERSION, KEYWORD_CATEGORY, KEYWORD_DICTIONARY, KEYWORD_OPTIONS
+from app.embedded.providers import EmbeddedResults
 
 
 def _payload(rows, filters, start, end, today, coverage, history_mode='full'):
@@ -87,7 +88,7 @@ def published_volume_warning(engine, settings, source, filters, cache, days=90, 
     keywords = tuple(sorted(({selected} if selected else set(KEYWORD_CATEGORY)).intersection(
         allowed_keywords if allowed_keywords is not None else KEYWORD_CATEGORY)))
     identity = (settings.mysql_host, settings.mysql_port, settings.mysql_database, settings.mysql_volume_warning_table)
-    if settings.query_engine == 'embedded':
+    if isinstance(source, EmbeddedResults):
         identity += (source.snapshot_id(),)
     end = min(filters.end, today)
     key = ("published-volume-forecast-history-v7", FORECAST_VERSION, history_mode, identity, filters.country, filters.province,

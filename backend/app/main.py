@@ -1,6 +1,6 @@
 import logging
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, ExitStack
 import pymysql
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.dicts.seed import SEEDS_DIR, seed_dicts
 from app.providers.results import ResultSource
 from app.providers.cache import QueryCache
+from app.providers.page_cache import PageQueryCache
 from app.providers.publications import PublicationEvents
 from app.providers.volume import DirectVolumeProvider, RealVolumeProvider
 from app.store.db import init_schema, make_engine
@@ -51,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.overview_warning_cache = QueryCache(ttl=settings.result_cache_seconds, engine=engine, namespace="overview-warning")
     app.state.volume_warning_cache = QueryCache(ttl=settings.result_cache_seconds, engine=engine, namespace="volume-warning")
     app.state.symptoms_cache = QueryCache(engine=engine, namespace="symptoms")
+    app.state.page_cache = PageQueryCache(settings, engine)
     app.state.publications = PublicationEvents(engine, settings)
     app.state.results = None if settings.offline else ResultSource(settings, engine=engine)
     app.state.volume = (DirectVolumeProvider(engine, app.state.results) if app.state.results is not None
@@ -60,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from app.embedded.store import SnapshotStore
         from app.embedded.providers import EmbeddedResults, EmbeddedVolume
         store = SnapshotStore(settings, engine)
+        direct_results, direct_volume = app.state.results, app.state.volume
         app.state.results = EmbeddedResults(settings, engine=engine)
         app.state.volume = EmbeddedVolume(engine)
         analytical_slots = asyncio.Semaphore(2)
@@ -73,11 +76,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not applies:
                 return await call_next(request)
             async with analytical_slots:
-                try:
-                    with store.pin():
-                        return await call_next(request)
-                except HTTPException as exc:
-                    return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail})
+                # Only snapshot acquisition can trigger fallback. Handler failures must
+                # propagate normally, without executing the endpoint a second time.
+                with ExitStack() as stack:
+                    try:
+                        stack.enter_context(store.pin())
+                    except Exception as exc:
+                        log.debug("Analytical snapshot unavailable; using database providers: %s", exc)
+                        request.state.results = direct_results
+                        request.state.volume = direct_volume
+                        version = await app.state.publications.snapshot()
+                        return await app.state.page_cache.respond(request, call_next, version)
+                    else:
+                        request.state.results = app.state.results
+                        request.state.volume = app.state.volume
+                        if path == '/api/veracity/samples':
+                            from app.embedded.store import current
+                            return await app.state.page_cache.respond(
+                                request, call_next, current().manifest['id'])
+                    return await call_next(request)
 
     @app.exception_handler(pymysql.MySQLError)
     async def database_error(request, exc):

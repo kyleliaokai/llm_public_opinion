@@ -17,7 +17,7 @@ def get_engine(request: Request) -> Engine:
 
 
 def get_volume(request: Request) -> VolumeProvider:
-    return request.app.state.volume
+    return getattr(request.state, "volume", request.app.state.volume)
 
 
 def get_as_of(engine: Engine, settings: Settings, source=None) -> date:
@@ -29,3 +29,7 @@ def get_as_of(engine: Engine, settings: Settings, source=None) -> date:
         return date.fromisoformat(max(dates)) if dates else date.today()
     v = meta_get(engine, "as_of")
     return date.fromisoformat(v) if v else date.today()
+
+
+def get_results(request: Request):
+    return getattr(request.state, "results", request.app.state.results)

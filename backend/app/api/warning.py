@@ -1,3 +1,4 @@
+from app.api.deps import get_results
 from datetime import date
 from typing import Literal
 
@@ -14,7 +15,7 @@ router = APIRouter(prefix="/api/warning", tags=["warning"])
 
 @router.get("/volume/keyword-coverage")
 def keyword_volume_coverage(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    data = request.app.state.results.volume_warning_keyword_coverage(ctx.filters.country, ctx.filters.province)
+    data = get_results(request).volume_warning_keyword_coverage(ctx.filters.country, ctx.filters.province)
     return envelope(data, source="real", as_of=ctx.as_of)
 
 
@@ -25,7 +26,7 @@ def keyword_volume(request: Request, ctx: FilterContext = Depends(parse_filters)
     if keyword and keyword.strip() and keyword.strip() not in KEYWORD_CATEGORY:
         raise HTTPException(status_code=422, detail="请选择中文病原或症状词典中的keyword")
     data = published_volume_warning(request.app.state.engine, request.app.state.settings,
-                          request.app.state.results, ctx.filters, request.app.state.volume_warning_cache, days,
+                          get_results(request), ctx.filters, request.app.state.volume_warning_cache, days,
                           explicit_range="start" in request.query_params or "end" in request.query_params,
                           keyword=keyword, history_mode=history_mode)
     # Published payloads already contain JSON-native values; avoid walking large histories twice.

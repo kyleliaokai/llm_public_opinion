@@ -43,7 +43,9 @@ class MySQLVeracitySource(MySQLSource):
     def query_summary(self, start: date, end: date, regions=False):
         settings = self._settings.model_copy(update={
             "mysql_connect_timeout": min(self._settings.mysql_connect_timeout, 5),
-            "mysql_read_timeout": min(self._settings.mysql_read_timeout, 15),
+            # A full-range classification summary may scan and aggregate a large
+            # published dataset. Honor the configured read timeout for this fallback.
+            "mysql_read_timeout": self._settings.mysql_read_timeout,
         })
         connection = MySQLSource(settings, self._connect)._conn()
         try:

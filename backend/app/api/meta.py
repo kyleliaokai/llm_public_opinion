@@ -1,3 +1,4 @@
+from app.api.deps import get_results, get_volume
 from datetime import date
 
 from fastapi import APIRouter, Depends, Request
@@ -20,7 +21,7 @@ def _range_only(ctx: FilterContext) -> Filters:
 @router.get("/as-of")
 def as_of(request: Request):
     engine = request.app.state.engine
-    source = request.app.state.results
+    source = get_results(request)
     if source is not None:
         tables = source.table_status()
         rows = tables["daily_count"]["rows"]
@@ -57,7 +58,7 @@ def dictionaries(request: Request):
 
 @router.get("/pathogens")
 def pathogens(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    volume = request.app.state.volume
+    volume = get_volume(request)
     vol = volume.by_pathogen(_range_only(ctx))
     data = [{k: p[k] for k in ("code", "name_zh", "name_en", "category", "color", "sort")} | {"volume": vol.get(p["code"], 0)}
             for p in list_pathogens(request.app.state.engine)]
@@ -66,7 +67,7 @@ def pathogens(request: Request, ctx: FilterContext = Depends(parse_filters)):
 
 @router.get("/countries")
 def countries(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    volume = request.app.state.volume
+    volume = get_volume(request)
     vol = volume.by_country(_range_only(ctx))
     data = [{k: c[k] for k in ("iso3", "name_zh", "name_en", "continent", "lon", "lat")} | {"volume": vol.get(c["iso3"], 0)}
             for c in list_countries(request.app.state.engine)]
@@ -75,7 +76,7 @@ def countries(request: Request, ctx: FilterContext = Depends(parse_filters)):
 
 @router.get("/provinces")
 def provinces(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    volume = request.app.state.volume
+    volume = get_volume(request)
     vol = volume.by_province(_range_only(ctx))
     data = [{k: p[k] for k in ("code", "name_zh", "short_name")} | {"volume": vol.get(p["code"], 0)}
             for p in list_provinces(request.app.state.engine)]

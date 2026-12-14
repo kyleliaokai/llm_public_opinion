@@ -3,8 +3,10 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.api.deps import get_results
 from app.core.envelope import envelope
 from app.core.filters import FilterContext, parse_filters
+from app.embedded.store import CURRENT
 from app.providers.symptoms import query_symptoms
 from app.providers.veracity import query_veracity, query_veracity_samples
 from app.sync.mysql_veracity import MySQLVeracitySource
@@ -16,7 +18,7 @@ log = logging.getLogger(__name__)
 
 @router.get("/summary")
 def summary(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    if request.app.state.settings.query_engine == 'embedded':
+    if CURRENT.get() is not None:
         from app.embedded.providers import veracity_summary
         data = veracity_summary(request.app.state.engine, ctx.filters)
     else:
@@ -24,7 +26,7 @@ def summary(request: Request, ctx: FilterContext = Depends(parse_filters)):
                               request.app.state.veracity_cache, offline=request.app.state.settings.offline)
     notes = [ctx.note, data.get("reason")]
     if not data.get("reason"):
-        notes.append("统计来自最近一次完整同步的数据副本" if request.app.state.settings.query_engine == 'embedded' else
+        notes.append("统计来自最近一次完整同步的数据副本" if CURRENT.get() is not None else
                      "离线模式，展示本地缓存" if request.app.state.settings.offline
                      else "统计来自 MySQL 已发布全量汇总，查询成功后缓存")
     if not data["complete"]:
@@ -35,7 +37,7 @@ def summary(request: Request, ctx: FilterContext = Depends(parse_filters)):
 @router.get("/symptoms")
 def symptoms(request: Request, ctx: FilterContext = Depends(parse_filters)):
     data = query_symptoms(request.app.state.engine, ctx.filters, MySQLSource(request.app.state.settings),
-                          request.app.state.results, request.app.state.symptoms_cache)
+                          get_results(request), request.app.state.symptoms_cache)
     return envelope(data, source="real", as_of=ctx.as_of, note=ctx.note)
 
 

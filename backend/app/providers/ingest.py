@@ -13,6 +13,7 @@ from app.sync.mysql_veracity import MySQLVeracitySource
 from app.sync.monitor import DETAILS
 from app.sync.source import MySQLSource
 from app.sync.veracity import SYMPTOMS, veracity_cache_identity
+from app.embedded.providers import EmbeddedResults
 
 
 def _age(stamp: str) -> float:
@@ -48,7 +49,7 @@ def _snapshot(conn, identity: str) -> dict:
 
 
 def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None) -> dict:
-    if settings.query_engine == 'embedded' and source is not None:
+    if isinstance(source, EmbeddedResults):
         source = source.bind()
     identity = MySQLSource(settings).ingest_identity()
     fingerprint = veracity_cache_identity(engine, MySQLVeracitySource(settings), settings.offline)
@@ -137,7 +138,7 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
     pinned = {job["id"] for job in latest_jobs}
     remaining = sorted((job for job in logs if job["id"] not in pinned), key=lambda row: row["id"], reverse=True)
     visible_logs = sorted(latest_jobs, key=lambda row: row["id"], reverse=True) + remaining[:max(0, log_limit - len(latest_jobs))]
-    if settings.query_engine == 'embedded' and source is not None:
+    if isinstance(source, EmbeddedResults):
         snapshot_at = source.snapshot.manifest['source_snapshot_at']
         delayed = source.snapshot.meta()['delayed']
         snapshot = {**snapshot, 'generated_at': snapshot_at}

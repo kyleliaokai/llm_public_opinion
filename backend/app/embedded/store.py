@@ -70,8 +70,10 @@ class SnapshotStore:
                     if info['dictionary_version'] != load_normalizer(self.engine).version():
                         raise HTTPException(503, '统计字典已更新，等待完整数据副本重新构建')
                     age = (datetime.now(timezone.utc) - datetime.fromisoformat(info['source_snapshot_at'])).total_seconds()
-                    if age > 7200 or age < -60:
-                        raise HTTPException(503, '完整统计副本已超过两小时未更新，请检查后台同步')
+                    # A complete older snapshot stays usable while the next one builds.
+                    # Retain its original timestamp and delayed metadata; never pretend it is fresh.
+                    if age < -60:
+                        raise ValueError('Snapshot timestamp is in the future')
                     path = self.root / filename
                     if not path.is_file():
                         raise FileNotFoundError(path)

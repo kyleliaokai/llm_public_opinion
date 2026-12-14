@@ -37,6 +37,11 @@ pytest-cache-files-*/
 backend/.test-tmp-volume-*/
 backend/.test-tmp-analytics-*/
 backend/analytics-snapshots/
+backend/analytics-snapshots*/
+backend/.test-tmp-*/
+backend/*.log
+*.duckdb
+*.duckdb.wal
 
 # local diagnostics and generated reports
 docs/performance/

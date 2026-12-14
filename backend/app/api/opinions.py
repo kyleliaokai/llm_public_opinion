@@ -1,3 +1,4 @@
+from app.api.deps import get_results
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -14,11 +15,11 @@ def opinions(request: Request, ctx: FilterContext = Depends(parse_filters),
              scope: Literal["all", "domestic", "overseas"] = "all", q: str | None = None,
              page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=100),
              cursor: str | None = Query(None, max_length=8192)):
-    if request.app.state.results is not None:
+    if get_results(request) is not None:
         if page != 1:
             raise HTTPException(422, detail="请使用 next_cursor 翻页")
         try:
-            data = query_result_opinions(request.app.state.engine, request.app.state.results, ctx.filters,
+            data = query_result_opinions(request.app.state.engine, get_results(request), ctx.filters,
                                          scope, q, size, cursor)
         except ValueError as exc:
             raise HTTPException(422, detail=str(exc)) from None
