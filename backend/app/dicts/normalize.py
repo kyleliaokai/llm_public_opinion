@@ -1,3 +1,5 @@
+import hashlib
+import json
 import unicodedata
 
 
@@ -14,6 +16,10 @@ class Normalizer:
         self._pathogen = pathogen_alias
         self._country = country_alias
         self._province = province_alias
+
+    def version(self) -> str:
+        value = json.dumps((self._pathogen, self._country, self._province), ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(value.encode()).hexdigest()
 
     def pathogens(self, raw: str | None) -> tuple[list[str], list[str]]:
         codes: list[str] = []
