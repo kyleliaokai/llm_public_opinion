@@ -29,6 +29,12 @@ class EmbeddedResults(ResultSource):
     def snapshot_id(self):
         return self.snapshot.manifest['id']
 
+    def news_monitoring(self, end):
+        if 'news_monitoring' in self.snapshot.manifest:
+            return self.snapshot.manifest['news_monitoring']
+        # Older complete snapshots stay readable during the first upgraded build.
+        return super().news_monitoring(end)
+
     def news_identity(self):
         return super().news_identity() + ':local-true-news-v1:' + self.snapshot_id()
 

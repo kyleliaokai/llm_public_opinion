@@ -104,6 +104,7 @@ export interface IngestTable extends IngestState {
   updated_at?: string | null
 }
 export interface IngestData {
+  news_monitoring_error?: string | null
   partitions?: Record<string, ResultPartitionStatus>
   direct?: boolean
   tables: IngestTable[]

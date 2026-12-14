@@ -1,7 +1,7 @@
 import json
 import pymysql
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import Engine, func, or_, select
 
@@ -84,6 +84,14 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
                                       func.max(state.c.finished_at).label("updated_at")).where(or_(
             state.c.fingerprint == fingerprint, state.c.fingerprint.startswith(fingerprint + ":")))).mappings().one()
     current = source.table_status() if source is not None else snapshot.get("tables", {})
+    news_monitoring_error = None
+    if source is not None and not settings.offline:
+        latest_news = max((current[key]['latest'] for key in ('domestic', 'overseas')
+                           if current.get(key, {}).get('latest')), default=None)
+        try:
+            snapshot = {**snapshot, **source.news_monitoring(date.fromisoformat(latest_news) if latest_news else None)}
+        except pymysql.MySQLError:
+            news_monitoring_error = '新闻分布统计暂不可用，请重试'
     tables = []
     for key, name, database, table in (
         ("domestic", "国内新闻样本", settings.mysql_database, settings.mysql_domestic_table),
@@ -148,6 +156,7 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
         for key in ('mysql', 'veracity'):
             tasks[key] = {'status': 'late' if delayed else 'ok', 'label': '每小时完整更新', 'updated_at': snapshot_at}
     return {"tables": tables, "tasks": tasks, "snapshot_at": snapshot.get("generated_at"),
+            "news_monitoring_error": news_monitoring_error,
             "partitions": query_result_versions(engine, identity)["datasets"],
             "direct": False,
             "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),

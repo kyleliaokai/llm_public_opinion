@@ -108,11 +108,11 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
 
       <div class="grid2">
         <ChartCard title="新闻发布日期分布" subtitle="截至最新新闻日期的近 120 天" source="real"
-          :loading="loading" :error="error" :empty="!daily.length" empty-text="暂无新闻监控快照，等待成功同步" @retry="reload">
+          :loading="loading" :has-data="!!daily.length" :error="error || data?.news_monitoring_error" :empty="!daily.length" empty-text="暂无新闻发布日期数据" @retry="reload">
           <EChart :option="dailyOption" height="240px" />
         </ChartCard>
         <ChartCard title="来源与覆盖" subtitle="近 120 天新闻，来源前八位" source="real"
-          :loading="loading" :error="error" :empty="!sources.length" empty-text="暂无来源监控快照" @retry="reload">
+          :loading="loading" :has-data="!!sources.length" :error="error || data?.news_monitoring_error" :empty="!sources.length" empty-text="暂无来源分布数据" @retry="reload">
           <template #actions>
             <div class="seg">
               <button :class="{ on: srcScope === 'domestic' }" @click="srcScope = 'domestic'">国内</button>

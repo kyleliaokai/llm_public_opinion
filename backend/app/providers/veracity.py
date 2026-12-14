@@ -4,6 +4,7 @@ import json
 import math
 from dataclasses import asdict
 from datetime import date
+from itertools import zip_longest
 
 import pymysql
 from sqlalchemy import Engine, func, or_, select
@@ -184,7 +185,65 @@ def _cursor(value: str | None, fingerprint: str, partitions: int) -> tuple[int, 
 
 def query_veracity_samples(engine: Engine, source: MySQLSource, f: Filters, label: str,
                            size: int, cursor: str | None) -> dict:
-    fingerprint = hashlib.sha256(json.dumps([asdict(f), label, size, veracity_fingerprint(engine, source)],
+    if label == 'all':
+        return _mixed_veracity_samples(engine, source, f, size, cursor)
+    return _single_veracity_samples(engine, source, f, label, size, cursor)
+
+
+def _mixed_veracity_samples(engine, source, f, size, cursor):
+    labels = ('true', 'false', 'uncertain')
+    fingerprint = hashlib.sha256(json.dumps(
+        ['balanced-samples-v1', asdict(f), size, veracity_fingerprint(engine, source)],
+        sort_keys=True, default=str).encode()).hexdigest()
+    positions, turn = dict.fromkeys(labels), 0
+    if cursor:
+        try:
+            state = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+            positions, turn = state['positions'], state['turn']
+            if (state['fingerprint'] != fingerprint or not isinstance(positions, dict)
+                    or set(positions) != set(labels)
+                    or type(turn) is not int or not 0 <= turn <= 1000000000
+                    or any(value is not None and value is not False and not isinstance(value, dict)
+                           for value in positions.values())):
+                raise ValueError()
+        except (ValueError, TypeError, KeyError, UnicodeError):
+            raise ValueError('翻页位置无效或筛选已变化，请返回第一页') from None
+    order = labels[turn % 3:] + labels[:turn % 3]
+    buckets = {label: [] for label in labels}
+
+    def take(label, wanted):
+        if not wanted or positions[label] is False:
+            return
+        saved = positions[label]
+        token = base64.urlsafe_b64encode(json.dumps(saved).encode()).decode() if saved else None
+        page = _single_veracity_samples(engine, source, f, label, wanted, token, mixed=True)
+        buckets[label].extend(page['items'])
+        positions[label] = (json.loads(base64.urlsafe_b64decode(page['next_cursor'].encode()))
+                            if page['next_cursor'] else False)
+
+    for index, label in enumerate(order):
+        take(label, size // 3 + int(index < size % 3))
+    # Reallocate a missing class's quota without resetting any class's cursor.
+    # At most one extra bounded scan per class keeps selective filters responsive.
+    for label in order:
+        remaining = size - sum(len(rows) for rows in buckets.values())
+        if not remaining:
+            break
+        take(label, remaining)
+    items = [item for group in zip_longest(*(buckets[label] for label in order))
+             for item in group if item is not None]
+    next_cursor = None
+    if any(position is not False for position in positions.values()):
+        next_cursor = base64.urlsafe_b64encode(json.dumps(
+            {'fingerprint': fingerprint, 'positions': positions, 'turn': turn + 1}).encode()).decode()
+    pending = [label for label in labels if not buckets[label] and positions[label] is not False]
+    return {'items': items, 'next_cursor': next_cursor, 'size': size,
+            'scan_limited': bool(next_cursor) and (len(items) < size or bool(pending)),
+            'mix_pending': pending}
+
+
+def _single_veracity_samples(engine, source, f, label, size, cursor, *, mixed=False):
+    fingerprint = hashlib.sha256(json.dumps([asdict(f), label, 'mixed-v1' if mixed else size, veracity_fingerprint(engine, source)],
                                            sort_keys=True, default=str).encode()).hexdigest()
     first = date.fromordinal(max(date.min.toordinal(), f.start.toordinal() - 2)).year
     last = date.fromordinal(min(date.max.toordinal(), f.end.toordinal() + 1)).year

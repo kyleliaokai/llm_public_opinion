@@ -27,6 +27,16 @@ class ResultSource(MySQLSource):
         self._pending = {}
         self._ttl = settings.result_cache_seconds
         self._daily_cache = QueryCache(ttl=self._ttl)
+        self._news_monitor_source = MySQLSource(settings, **kwargs)
+        self._news_monitor_cache = QueryCache(ttl=3600, limit=4, engine=engine, namespace='news-monitoring-v1')
+
+    def news_monitoring(self, end):
+        from app.dicts.repo import load_normalizer
+        from app.providers.news_monitoring import read_news_monitoring
+        normalizer = load_normalizer(self._engine)
+        key = (self.ingest_identity(), normalizer.version(), end)
+        return self._news_monitor_cache.get(key, lambda: read_news_monitoring(
+            self._news_monitor_source, normalizer, end))
 
     def query(self, sql: str, params: tuple = ()) -> list[dict]:
         conn = self._conn()

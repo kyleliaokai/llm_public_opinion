@@ -5,7 +5,7 @@ import os
 import time
 import uuid
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -76,7 +76,8 @@ def refresh_delay(settings, engine):
     try:
         root = Path(settings.embedded_directory)
         info = json.loads((root / 'current.json').read_text(encoding='utf-8'))
-        if (info['format'] != FORMAT or 'news' not in info.get('rows', {}) or info['identity'] != identity(settings)
+        if (info['format'] != FORMAT or 'news' not in info.get('rows', {}) or 'news_monitoring' not in info
+                or info['identity'] != identity(settings)
                 or info['dictionary_version'] != load_normalizer(engine).version()
                 or Path(info['file']).name != info['file'] or not (root / info['file']).is_file()):
             return 0
@@ -232,6 +233,11 @@ def build_snapshot(settings, engine, stop=None):
                                   f'FROM {table(dataset)} GROUP BY day'):
                     insert('news_daily', [dict(dataset=dataset, day=row['day'], total=int(row['total'])) for row in batch],
                            schema([('dataset', 'str'), ('day', 'str'), ('total', 'int')]))
+            from app.providers.news_monitoring import read_news_monitoring
+            latest_news = db.execute('SELECT MAX(day) FROM news_daily').fetchone()[0]
+            manifest['news_monitoring'] = read_news_monitoring(source, normalizer,
+                date.fromisoformat(latest_news) if latest_news else None,
+                connection=connection, stopped=stopped)
             stopped()
             if load_normalizer(engine).version() != manifest['dictionary_version']:
                 raise ValueError('Dictionary changed during snapshot build')

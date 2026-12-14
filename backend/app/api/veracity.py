@@ -44,7 +44,7 @@ def symptoms(request: Request, ctx: FilterContext = Depends(parse_filters)):
 @router.get("/samples")
 def samples(request: Request, ctx: FilterContext = Depends(parse_filters),
             label: Literal["all", "true", "false", "uncertain"] = "all",
-            size: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=2048)):
+            size: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=16384)):
     settings = request.app.state.settings
     if settings.offline:
         raise HTTPException(503, detail="离线模式下无法读取远程判定样本")
@@ -56,8 +56,10 @@ def samples(request: Request, ctx: FilterContext = Depends(parse_filters),
     except Exception:
         log.exception("veracity sample query failed")
         raise HTTPException(503, detail="远程判定样本暂不可用，请稍后重试") from None
-    notes = [ctx.note, "样本来自 MySQL 新闻表。"]
-    if data["scan_limited"]:
+    notes = [ctx.note]
+    if data.get('mix_pending'):
+        notes.append('部分判定类型仍在继续查找，可翻页查看。')
+    elif data["scan_limited"]:
         notes.append("本次筛选达到候选读取上限，可继续下一页；本页为空不代表整个范围无数据。")
     result = envelope(data, source="real", as_of=ctx.as_of, note="；".join(note for note in notes if note))
     result['meta'].pop('snapshot', None)
