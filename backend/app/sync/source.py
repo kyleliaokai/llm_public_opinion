@@ -59,7 +59,9 @@ class MySQLSource:
             "domestic": f"`{settings.mysql_database}`.`{settings.mysql_domestic_table}`",
             "overseas": f"`{settings.mysql_database}`.`{settings.mysql_overseas_table}`",
         }
-        self._daily_count_table = f"`{settings.mysql_database}`.`{settings.mysql_daily_count_table}`"
+        daily_count = f"`{settings.mysql_database}`.`{settings.mysql_daily_count_table}`"
+        # 'total' already includes 'true'. Filter before any grouping or snapshot copy.
+        self.true_volume_table = f"(SELECT * FROM {daily_count} WHERE volume_type = 'true') AS true_volume"
         # Retained only in the cache fingerprint so existing main-database caches stay valid.
         self._legacy_warning_identity = f"`{settings.mysql_warning_database}`.`{settings.mysql_warning_table}`"
 
@@ -72,7 +74,7 @@ class MySQLSource:
     def ingest_identity(self) -> str:
         settings = self._settings
         values = (settings.mysql_host, settings.mysql_port, settings.mysql_user,
-                  self._opinion_tables, self._daily_count_table, self._legacy_warning_identity)
+                  self._opinion_tables, self.true_volume_table, self._legacy_warning_identity)
         return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
     def _run(self, cur, sql: str, params: tuple | None = None):
@@ -203,7 +205,7 @@ class MySQLSource:
         try:
             cur = conn.cursor(pymysql.cursors.SSCursor)
             try:
-                self._run(cur, f"SELECT {cols} FROM {self._daily_count_table}")
+                self._run(cur, f"SELECT {cols} FROM {self.true_volume_table}")
                 for row in cur:
                     yield dict(zip(DAILY_COUNT_COLUMNS, row))
             finally:
@@ -216,7 +218,7 @@ class MySQLSource:
         try:
             cur = conn.cursor()
             try:
-                self._run(cur, f"SELECT COUNT(*) FROM {self._daily_count_table}")
+                self._run(cur, f"SELECT COUNT(*) FROM {self.true_volume_table}")
                 row = cur.fetchone()
                 return int(row[0]) if row else 0
             finally:

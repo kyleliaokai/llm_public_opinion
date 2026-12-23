@@ -162,7 +162,8 @@ def run(config, source_table, source_publication, start, end, *, write=False, sc
             cursor.execute(f"SELECT d.stat_date,d.keyword,d.country,d.province_name,SUM(d.opinion_count) AS opinion_count "
                            f"FROM {source} AS d JOIN {published} AS p ON p.stat_date=d.stat_date "
                            "WHERE p.status=%s AND p.schema_version=%s AND d.stat_date BETWEEN %s AND %s "
-                           "AND d.opinion_count >= 0 GROUP BY d.stat_date,d.keyword,d.country,d.province_name",
+                           "AND d.volume_type = 'true' AND d.opinion_count >= 0 "
+                           "GROUP BY d.stat_date,d.keyword,d.country,d.province_name",
                            parameters)
             series = aggregate_series(cursor, mapper, CATEGORIES)
         series = fill_published_zero_days(series, ready)

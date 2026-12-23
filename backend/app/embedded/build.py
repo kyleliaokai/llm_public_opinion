@@ -178,7 +178,8 @@ def build_snapshot(settings, engine, stop=None):
             volume_schema = schema([('stat_date', 'date'), ('scope', 'str'), ('keyword', 'str'), ('province_name', 'str'),
                                     ('country', 'str'), ('opinion_count', 'int'), ('country_iso3', 'str'),
                                     ('province_code', 'str'), ('pathogen_code', 'str')])
-            for batch in read(f'SELECT stat_date,scope,keyword,province_name,country,opinion_count FROM {table("daily_count")}'):
+            for batch in read('SELECT stat_date,scope,keyword,province_name,country,opinion_count '
+                              f'FROM {source.true_volume_table}'):
                 rows = []
                 for raw in batch:
                     iso, province = region((raw['country'] or '').strip(), (raw['province_name'] or '').strip())
