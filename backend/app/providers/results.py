@@ -84,7 +84,7 @@ class ResultSource(MySQLSource):
         """Online queries must not mistake old empty local partitions for source data."""
         return self._daily_cache.get((start, end), lambda: self.query(
             "SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
-            f"FROM {self._daily_count_table} WHERE stat_date >= %s AND stat_date < %s "
+            f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
             "GROUP BY stat_date, scope, keyword, province_name, country",
             (start.isoformat(), (end + timedelta(days=1)).isoformat())))
 
@@ -96,12 +96,12 @@ class ResultSource(MySQLSource):
                 with connection.cursor(pymysql.cursors.DictCursor) as cursor:
                     lower, upper = start, end
                     if lower is None:
-                        self._run(cursor, f"SELECT MAX(stat_date) AS latest FROM {self._daily_count_table}")
+                        self._run(cursor, f"SELECT MAX(stat_date) AS latest FROM {self.true_volume_table}")
                         latest = cursor.fetchone()["latest"]
                         upper = date.fromisoformat(str(latest)[:10]) if latest else date.today()
                         lower = upper - timedelta(days=119)
                     self._run(cursor, "SELECT stat_date, country, SUM(opinion_count) AS total "
-                              f"FROM {self._daily_count_table} WHERE stat_date >= %s AND stat_date < %s "
+                              f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
                               "GROUP BY stat_date, country ORDER BY stat_date, country",
                               (lower.isoformat(), (upper + timedelta(days=1)).isoformat()))
                     return {"start": lower, "end": upper, "rows": list(cursor.fetchall())}
@@ -162,9 +162,9 @@ class ResultSource(MySQLSource):
             start, end = latest_three_years(end, date.today())
             days = self.query(f"SELECT stat_date FROM {publication} WHERE status='published' AND schema_version=2 "
                               "AND stat_date BETWEEN %s AND %s", (start, end))
-            source = f"`{self._settings.mysql_database}`.`{self._settings.mysql_daily_count_table}`"
-            rows = self.query(f'SELECT keyword,country,province_name,MIN(stat_date) AS first_record FROM {source} '
-                              'WHERE opinion_count>=0 AND stat_date<=%s GROUP BY keyword,country,province_name', (end,))
+            rows = self.query('SELECT keyword,country,province_name,MIN(stat_date) AS first_record '
+                              f'FROM {self.true_volume_table} WHERE opinion_count>=0 AND stat_date<=%s '
+                              'GROUP BY keyword,country,province_name', (end,))
             normalizer = load_normalizer(self._engine)
             first_seen = {}
             for row in rows:
@@ -196,7 +196,7 @@ class ResultSource(MySQLSource):
     def warning_observation_data(self, country, province, keywords, start, end):
         placeholders = ','.join(['%s'] * len(keywords))
         raw = self.query('SELECT stat_date,keyword,country,province_name,SUM(opinion_count) AS opinion_count '
-                         f'FROM {self._daily_count_table} WHERE keyword IN ({placeholders}) '
+                         f'FROM {self.true_volume_table} WHERE keyword IN ({placeholders}) '
                          'AND stat_date BETWEEN %s AND %s AND opinion_count>=0 '
                          'GROUP BY stat_date,keyword,country,province_name', (*keywords, start, end))
         table = f'`{self._settings.mysql_database}`.`{self._settings.mysql_publication_table}`'
@@ -228,7 +228,7 @@ class ResultSource(MySQLSource):
         table, expression = {
             "domestic": (self._opinion_tables["domestic"], "COUNT(*)"),
             "overseas": (self._opinion_tables["overseas"], "COUNT(*)"),
-            "daily_count": (self._daily_count_table, "COALESCE(SUM(opinion_count), 0)"),
+            "daily_count": (self.true_volume_table, "COALESCE(SUM(opinion_count), 0)"),
             "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`",
                          "COALESCE(SUM(sample_count), 0)"),
         }[dataset]
@@ -256,11 +256,11 @@ class ResultSource(MySQLSource):
             sql = f"SELECT {day} AS day, COUNT(*) AS total FROM {table} GROUP BY {day}"
         else:
             table, day, amount = {
-                "veracity": (settings.mysql_veracity_table, "stat_date", "SUM(sample_count)"),
-                "daily_count": (settings.mysql_daily_count_table, "stat_date", "SUM(opinion_count)"),
-                "volume_warning": (settings.mysql_volume_warning_table, "origin_date", "COUNT(*)"),
+                "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`", "stat_date", "SUM(sample_count)"),
+                "daily_count": (self.true_volume_table, "stat_date", "SUM(opinion_count)"),
+                "volume_warning": (f"`{settings.mysql_database}`.`{settings.mysql_volume_warning_table}`", "origin_date", "COUNT(*)"),
             }[dataset]
-            sql = f"SELECT {day} AS day, {amount} AS total FROM `{settings.mysql_database}`.`{table}` GROUP BY {day}"
+            sql = f"SELECT {day} AS day, {amount} AS total FROM {table} GROUP BY {day}"
 
         def load():
             connection = MySQLSource(settings.model_copy(update={
@@ -346,7 +346,7 @@ class ResultSource(MySQLSource):
                 tables[scope] = {"rows": int(count[0]["amount"]) if count and count[0]["amount"] is not None else None,
                                  "estimated": True, "first": min(bounds) if bounds else None,
                                  "latest": max(bounds) if bounds else None, "days": None}
-            for key, table, column in (("daily_count", self._daily_count_table, "stat_date"),):
+            for key, table, column in (("daily_count", self.true_volume_table, "stat_date"),):
                 row = self.query(f"SELECT COUNT(*) AS amount, MIN({column}) AS first, MAX({column}) AS latest, "
                                  f"COUNT(DISTINCT {column}) AS days FROM {table}")[0]
                 tables[key] = {"rows": int(row["amount"]), "estimated": False, "days": int(row["days"]),
@@ -403,7 +403,7 @@ class ResultSource(MySQLSource):
         ranges = [(day.isoformat(), (day + timedelta(days=1)).isoformat())]
         if dataset == "daily_count":
             sql = ("SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
-                   f"FROM {self._daily_count_table} WHERE stat_date >= %s AND stat_date < %s "
+                   f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
                    "GROUP BY stat_date, scope, keyword, province_name, country")
         else:
             if day.month == 12 and day.day == 31:
@@ -437,7 +437,7 @@ class ResultSource(MySQLSource):
                         if found:
                             bounds.append(str(found[0][column])[:10].replace("/", "-"))
         elif dataset == "daily_count":
-            table, column = self._daily_count_table, "stat_date"
+            table, column = self.true_volume_table, "stat_date"
             row = self.query(f"SELECT MIN({column}) AS first, MAX({column}) AS latest FROM {table}")[0]
             bounds = [str(row[key])[:10] for key in ("first", "latest") if row[key]]
         else:
@@ -445,5 +445,5 @@ class ResultSource(MySQLSource):
         return {"first": min(bounds) if bounds else None, "latest": max(bounds) if bounds else None}
 
     def exact_count(self, dataset: str) -> int:
-        table = {**self._opinion_tables, "daily_count": self._daily_count_table}[dataset]
+        table = {**self._opinion_tables, "daily_count": self.true_volume_table}[dataset]
         return int(self.query(f"SELECT COUNT(*) AS amount FROM {table}")[0]["amount"])

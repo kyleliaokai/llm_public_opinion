@@ -67,8 +67,10 @@ def test_mysql_source_only_issues_readonly_sql():
     list(src.fetch_opinions("domestic"))
     list(src.fetch_opinions("overseas"))
     src.fetch_flu_warning()
+    list(src.fetch_daily_count())
     src.count_daily_count()
     assert len(executed) >= 4
+    assert all("volume_type = 'true'" in sql for sql in executed[-2:])
 
 
 def test_future_dated_row_cannot_hijack_as_of(engine):
