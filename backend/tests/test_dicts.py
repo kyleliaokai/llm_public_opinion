@@ -1,6 +1,9 @@
 from app.dicts.normalize import fold
-from app.dicts.repo import list_pathogens
+from sqlalchemy import delete, update
+
+from app.dicts.repo import list_pathogens, load_normalizer
 from app.dicts.seed import SEEDS_DIR, seed_dicts
+from app.store.schema import pathogen, pathogen_alias
 
 
 def test_fold_strips_accents_case_space():
@@ -36,6 +39,27 @@ def test_all_overseas_country_names_resolve(normalizer):
 
 def test_seed_is_idempotent(engine):
     seed_dicts(engine, SEEDS_DIR)
-    assert len(list_pathogens(engine)) == 20
+    assert len(list_pathogens(engine)) == 21
     assert [p["code"] for p in list_pathogens(engine)][:3] == ["influenza", "covid19", "chikungunya"]
     assert list_pathogens(engine)[7]["color"] is None
+
+
+def test_seed_adds_mers_to_existing_dictionary_without_overwriting_settings(engine):
+    with engine.begin() as conn:
+        conn.execute(delete(pathogen_alias).where(pathogen_alias.c.pathogen_code == "mers"))
+        conn.execute(delete(pathogen).where(pathogen.c.code == "mers"))
+        conn.execute(update(pathogen).where(pathogen.c.code == "influenza").values(
+            name_zh="自定义流感", color="#123456", sort=42, enabled=False))
+    before = list_pathogens(engine, enabled_only=False)
+
+    seed_dicts(engine, SEEDS_DIR)
+    seed_dicts(engine, SEEDS_DIR)
+
+    after = list_pathogens(engine, enabled_only=False)
+    assert [p for p in after if p["code"] != "mers"] == before
+    mers = next(p for p in after if p["code"] == "mers")
+    assert mers["enabled"] and mers["category"] == "respiratory" and mers["color"]
+    assert mers["sort"] == 43
+    assert load_normalizer(engine).pathogens(
+        "MERS;mers-cov;中东呼吸综合征;中东呼吸综合征冠状病毒;Middle East respiratory syndrome"
+    ) == (["mers"], [])

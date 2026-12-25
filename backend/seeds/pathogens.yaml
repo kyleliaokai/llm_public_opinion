@@ -1,4 +1,4 @@
-# 病原字典初始数据：仅首次启动导入，之后在界面维护。
+# 病原字典初始数据：启动时补充缺失病原，保留已有配置。
 # sort 决定颜色槽位与展示顺序；color 为空的病原在多序列图中折叠为「其他」。
 - {code: influenza, name_zh: 流感, name_en: Influenza, category: respiratory, color: "#2a78d6",
    aliases: [流感, 甲流, 乙流, 甲型流感, 乙型流感, influenza, gripe, flu, h1n1, h3n2]}
@@ -40,3 +40,5 @@
    aliases: [黄热病, yellow fever, febre amarela]}
 - {code: hiv, name_zh: 艾滋病, name_en: HIV/AIDS, category: other, color: null,
    aliases: [艾滋病, hiv, aids]}
+- {code: mers, name_zh: MERS（中东呼吸综合征）, name_en: Middle East respiratory syndrome, category: respiratory, color: "#0f9d9a",
+   aliases: [MERS, MERS-CoV, 中东呼吸综合征, 中东呼吸综合征冠状病毒, Middle East respiratory syndrome]}
