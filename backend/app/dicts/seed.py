@@ -24,15 +24,20 @@ def _upsert_ignore(conn, table, rows):
 
 def seed_dicts(engine: Engine, seeds_dir: Path) -> None:
     with engine.begin() as conn:
-        if _empty(conn, pathogen):
-            items = yaml.safe_load((seeds_dir / "pathogens.yaml").read_text(encoding="utf-8"))
-            for i, p in enumerate(items, start=1):
-                conn.execute(pathogen.insert().values(
-                    code=p["code"], name_zh=p["name_zh"], name_en=p.get("name_en"), category=p["category"],
-                    color=p.get("color"), sort=i, enabled=True))
-                aliases = list(p.get("aliases", [])) + [p["code"], p["name_zh"]]
-                _upsert_ignore(conn, pathogen_alias,
-                               [{"alias_folded": fold(a), "alias_raw": a, "pathogen_code": p["code"]} for a in aliases])
+        items = yaml.safe_load((seeds_dir / "pathogens.yaml").read_text(encoding="utf-8"))
+        existing = set(conn.execute(select(pathogen.c.code)).scalars())
+        sort = conn.execute(select(func.max(pathogen.c.sort))).scalar() or 0
+        for p in items:
+            if p["code"] in existing:
+                continue
+            sort += 1
+            conn.execute(pathogen.insert().values(
+                code=p["code"], name_zh=p["name_zh"], name_en=p.get("name_en"), category=p["category"],
+                color=p.get("color"), sort=sort, enabled=True))
+            existing.add(p["code"])
+            aliases = list(p.get("aliases", [])) + [p["code"], p["name_zh"]]
+            _upsert_ignore(conn, pathogen_alias,
+                           [{"alias_folded": fold(a), "alias_raw": a, "pathogen_code": p["code"]} for a in aliases])
 
         if _empty(conn, province):
             items = json.loads((seeds_dir / "provinces.json").read_text(encoding="utf-8"))

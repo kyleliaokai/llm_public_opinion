@@ -10,16 +10,21 @@ import CountryRanking from './CountryRanking.vue'
 import KpiRow from './KpiRow.vue'
 import OpinionFeed from './OpinionFeed.vue'
 import PathogenDonut from './PathogenDonut.vue'
-import SurgeList from './SurgeList.vue'
-import VolumeTrend from './VolumeTrend.vue'
+import OverviewWarningCarousel from './OverviewWarningCarousel.vue'
+import { provideOverviewTrend } from './useOverviewTrend'
 
 const filters = useFiltersStore()
+provideOverviewTrend()
 const isChina = computed(() => filters.country === 'CHN')
 
 // The map and the ranking ignore the selected region: they always show the full layer (world or China).
-const mapParams = () => ({ ...filters.params(), country: undefined, province: undefined })
-const world = useAsync(() => getWorld(mapParams()), () => [mapParams(), isChina.value])
-const china = useAsync(() => getChina(mapParams()), () => [mapParams(), isChina.value])
+const mapParams = () => ({ start: filters.start, end: filters.end, pathogens: filters.pathogens.join(',') || undefined })
+const world = useAsync((signal) => getWorld(mapParams(), signal), () => JSON.stringify(mapParams()),
+  { datasets: ['daily_count'], enabled: () => !isChina.value },
+  { enabled: () => !isChina.value })
+const china = useAsync((signal) => getChina(mapParams(), signal), () => JSON.stringify(mapParams()),
+  { datasets: ['daily_count'], enabled: () => isChina.value },
+  { enabled: () => isChina.value })
 
 const layer = computed(() => (isChina.value ? china : world))
 const rows = computed(() => isChina.value
@@ -40,7 +45,7 @@ function onSelect(id: string) {
       <CountryRanking :rows="rows" :mode="isChina ? 'china' : 'world'" :selected="selectedId" :source="layer.meta.value?.source"
         :loading="layer.loading.value" :error="layer.error.value" @select="onSelect" @retry="layer.reload()" />
       <ChartCard :title="isChina ? '中国舆情态势' : '全球舆情态势'" subtitle="按声量分级着色" :source="layer.meta.value?.source"
-        :note="layer.meta.value?.note" :loading="layer.loading.value" :error="layer.error.value" @retry="layer.reload()">
+        :note="layer.meta.value?.note" :loading="layer.loading.value" :has-data="!!layer.data.value" :error="layer.error.value" @retry="layer.reload()">
         <ChinaMap v-if="isChina" :items="china.data.value?.items ?? []" :max="china.data.value?.max ?? 0"
           :selected="filters.province" @select="(c) => filters.setProvince(c)" @back="filters.setCountry(null)" />
         <WorldDotMap v-else :items="world.data.value?.items ?? []" :max="world.data.value?.max ?? 0"
@@ -48,14 +53,13 @@ function onSelect(id: string) {
       </ChartCard>
       <div class="side">
         <div class="side-inner">
-          <PathogenDonut />
-          <OpinionFeed />
+          <OverviewWarningCarousel />
         </div>
       </div>
     </div>
     <div class="row bottom">
-      <VolumeTrend />
-      <SurgeList />
+      <PathogenDonut expanded />
+      <OpinionFeed />
     </div>
   </div>
 </template>
@@ -63,11 +67,11 @@ function onSelect(id: string) {
 <style scoped>
 .overview { display: flex; flex-direction: column; gap: var(--gap); padding: 14px 20px 24px; min-width: 1280px; }
 .row { display: grid; gap: var(--gap); }
-.main { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: stretch; }
+.main { grid-template-columns: 260px minmax(0, 1fr) 320px; align-items: stretch; min-height: 490px; }
 .main > :deep(.card) { height: 100%; }
-/* the map card sets the row height; the side column fits into it and the feed scrolls */
+/* Keep the warning carousel aligned with the map row. */
 .side { position: relative; min-height: 0; }
 .side-inner { position: absolute; inset: 0; display: flex; flex-direction: column; gap: var(--gap); }
-.side-inner > :deep(.card:last-child) { flex: 1; min-height: 0; overflow: hidden; }
-.bottom { grid-template-columns: 2fr 1fr; }
+.side-inner > :deep(.warning-carousel) { flex: 1; min-height: 0; }
+.bottom { grid-template-columns: minmax(0, 35fr) minmax(0, 65fr); grid-auto-rows: 280px; }
 </style>
