@@ -292,9 +292,9 @@ python 舆情文本真伪筛选和声量入库.py volume-warning --start 2025-10
 
 ## 病原 / 国家字典
 
-- 初始数据：`backend/seeds/pathogens.yaml`（20 种）、`countries.json`、`provinces.json`。仅在首次建库时导入。
+- 全球态势和预警预测共用 `backend/app/dicts/volume_keywords_zh.json`，整理自《病原和症状关键词.xlsx》的“关键词”工作表。全球态势使用 98 个病原，预警预测额外使用 52 个症状。重复外文译名按表中首个匹配项归类。
 - 同步时遇到字典里没有的关键词或地名，会写入 `alias_pending`（待归并队列）。字典管理界面在 M2 交付。
-- 修改 `pathogens.yaml` 后，要让它生效，需删除 `backend/local.db` 再重新同步。
+- 后端启动时补充病原并更新别名映射。预警预测页读取已发布的预测结果。单独查询已有声量、尚未发布预测的词时，页面展示历史声量并提示预测发布状态。
 
 ## 地图合规
 

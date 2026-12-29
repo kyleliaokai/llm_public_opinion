@@ -10,7 +10,7 @@ from app.analytics.volume_warning import (HORIZON, LOOKBACK_DAYS, MODEL_VERSION,
                                          available_mem_threshold, complete_mem_threshold, mem_threshold, season_year)
 from app.core.filters import Filters
 from app.dicts.repo import list_pathogens
-from app.dicts.volume_keywords import DICTIONARY_VERSION, KEYWORD_CATEGORY, KEYWORD_DICTIONARY, KEYWORD_OPTIONS
+from app.dicts.volume_keywords import DICTIONARY_VERSION, KEYWORD_CATEGORY, KEYWORD_DICTIONARY, KEYWORD_OPTIONS, canonical_keyword
 from app.providers.cache import QueryCache
 from app.providers.volume import result_counts
 from app.store.db import write_transaction
@@ -54,13 +54,12 @@ def _forecast_totals(engine: Engine, table, scope: Filters, allowed_keywords: tu
         query = query.where(table.c.province_code == scope.province)
     if scope.pathogens:
         query = query.where(table.c.pathogen_code.in_(scope.pathogens))
-    if allowed_keywords is not None:
-        query = query.where(func.trim(table.c.keyword, " \t\n\r\v\f").in_(allowed_keywords))
+    allowed = set(allowed_keywords) if allowed_keywords is not None else KEYWORD_CATEGORY
     grouped = {}
     with engine.connect() as conn:
         for day, keyword, iso, country, province, name, amount in conn.execute(query).yield_per(1000):
-            keyword = (keyword or "").strip()
-            if keyword not in KEYWORD_CATEGORY:
+            keyword = canonical_keyword(keyword)
+            if keyword not in allowed:
                 continue
             regions = grouped.setdefault((str(day)[:10], keyword, iso or country or "未知地区"), {})
             region = province or name or ""
@@ -78,7 +77,7 @@ def volume_warning(engine: Engine, source, filters: Filters, days: int = 90, tod
     today = today or datetime.now(timezone(timedelta(hours=8))).date()
     selected = keyword.strip() if keyword and keyword.strip() else None
     if selected and selected not in KEYWORD_CATEGORY:
-        raise ValueError("请选择中文病原或症状词典中的keyword")
+        raise ValueError("请选择词表中的病原或症状")
 
     def load():
         return _volume_warning(engine, source, filters, days, today, explicit_range, selected,
@@ -104,7 +103,7 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
     today = today or datetime.now(timezone(timedelta(hours=8))).date()
     selected_keyword = keyword.strip() if keyword and keyword.strip() else None
     if selected_keyword and selected_keyword not in KEYWORD_CATEGORY:
-        raise ValueError("请选择中文病原或症状词典中的keyword")
+        raise ValueError("请选择词表中的病原或症状")
     table = source.volume_table() if source is not None and getattr(source, "_engine", None) is not None else daily_count
     if explicit_range or (source is not None and getattr(source, "_engine", None) is None):
         latest = filters.end
@@ -134,7 +133,7 @@ def _volume_warning(engine: Engine, source, filters: Filters, days: int = 90, to
                 raw = list(conn.execute(query).mappings())
         grouped = {}
         for row in raw:
-            keyword = (row.get("keyword") or "").strip()
+            keyword = canonical_keyword(row.get("keyword"))
             amount = row.get("opinion_count")
             if keyword not in KEYWORD_CATEGORY or amount is None or amount < 0:
                 continue

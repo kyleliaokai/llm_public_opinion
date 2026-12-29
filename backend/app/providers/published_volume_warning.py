@@ -12,6 +12,7 @@ from app.core.date_ranges import latest_three_years
 from app.dicts.repo import list_pathogens
 from app.dicts.volume_keywords import DICTIONARY_VERSION, KEYWORD_CATEGORY, KEYWORD_DICTIONARY, KEYWORD_OPTIONS
 from app.embedded.providers import EmbeddedResults
+from app.providers.forecast_observations import observed_history
 
 
 def _payload(rows, filters, start, end, today, coverage, history_mode='full'):
@@ -81,7 +82,7 @@ def published_volume_warning(engine, settings, source, filters, cache, days=90, 
     today = today or datetime.now(timezone(timedelta(hours=8))).date()
     selected = keyword.strip() if keyword and keyword.strip() else None
     if selected and selected not in KEYWORD_CATEGORY:
-        raise ValueError("请选择中文病原或症状词典中的keyword")
+        raise ValueError("请选择词表中的病原或症状")
     if filters.pathogens:
         names = {item["name_zh"] for item in list_pathogens(engine) if item["code"] in filters.pathogens}
         allowed_keywords = names if allowed_keywords is None else names.intersection(allowed_keywords)
@@ -111,6 +112,10 @@ def published_volume_warning(engine, settings, source, filters, cache, days=90, 
             # Resolve the default range from this result table, independent of global filters.
             coverage, rows = source.volume_warning_rows(filters.country, filters.province, keywords, None, today, **options)
             start, query_end = latest_three_years(coverage.get("latest"), today)
+        if selected and keywords and not rows and history_mode != 'none':
+            rows = observed_history(source, selected, filters.country, filters.province, start, query_end)
+            if rows and not explicit_range:
+                start, query_end = latest_three_years(rows[-1]["origin_date"], today)
         result = _payload(rows, filters, start, query_end, today, coverage, history_mode)
         if history_mode != 'full':
             result.update(history_mode=history_mode, history_today=today.isoformat())

@@ -13,6 +13,7 @@ from app.store.db import meta_get
 from app.store.results import prepared_days
 from app.store.schema import result_daily, result_day_state, result_volume
 from app.core.date_ranges import latest_three_years
+from app.dicts.volume_keywords import canonical_keyword
 from app.providers.cache import QueryCache
 from app.sync.source import MySQLSource
 
@@ -193,12 +194,24 @@ class ResultSource(MySQLSource):
         return self._cached(('overview-country-forecasts-arrays-v1', *params),
                             lambda: [response_row(row, KEYWORD_CATEGORY) for row in self.query(sql, params)])
 
+    def _warning_spellings(self):
+        # Resolve actual spellings once so the history query can use (scope, keyword, stat_date).
+        rows = self.query(f'SELECT DISTINCT scope,keyword FROM {self.daily_count_table}')
+        return [(row['scope'], row['keyword'], canonical_keyword(row['keyword'])) for row in rows]
+
     def warning_observation_data(self, country, province, keywords, start, end):
-        placeholders = ','.join(['%s'] * len(keywords))
+        selected = set(keywords)
+        spellings = self._cached(('warning-spellings',), self._warning_spellings)
+        scopes = sorted({scope for scope, _, word in spellings if word in selected})
+        aliases = sorted({raw for _, raw, word in spellings if word in selected})
+        if not aliases:
+            return [], []
+        scope_params = ','.join(['%s'] * len(scopes))
+        keyword_params = ','.join(['%s'] * len(aliases))
         raw = self.query('SELECT stat_date,keyword,country,province_name,SUM(opinion_count) AS opinion_count '
-                         f'FROM {self.true_volume_table} WHERE keyword IN ({placeholders}) '
+                         f'FROM {self.true_volume_table} WHERE scope IN ({scope_params}) AND keyword IN ({keyword_params}) '
                          'AND stat_date BETWEEN %s AND %s AND opinion_count>=0 '
-                         'GROUP BY stat_date,keyword,country,province_name', (*keywords, start, end))
+                         'GROUP BY stat_date,keyword,country,province_name', (*scopes, *aliases, start, end))
         table = f'`{self._settings.mysql_database}`.`{self._settings.mysql_publication_table}`'
         days = self.query(f"SELECT stat_date FROM {table} WHERE status='published' AND schema_version=2 "
                           'AND stat_date BETWEEN %s AND %s', (start, end))

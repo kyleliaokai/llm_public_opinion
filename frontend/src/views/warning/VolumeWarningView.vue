@@ -4,8 +4,8 @@ import { ElConfigProvider, ElOption, ElOptionGroup, ElSelect } from 'element-plu
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { getVolumeWarningKeywordCoverage, getVolumeWarnings } from '@/api/endpoints'
-import type { VolumeAlertLevel, VolumeKeyword } from '@/api/types'
+import { getVolumeWarnings } from '@/api/endpoints'
+import type { VolumeAlertLevel } from '@/api/types'
 import EChart from '@/components/charts/EChart.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
 import { useAsync } from '@/composables/useAsync'
@@ -48,21 +48,17 @@ const applied = ref<{ country?: string; province?: string; keyword?: string; pat
   ...(province.value ? { province: province.value } : {}),
   ...(linkedKeyword && routeParam('pathogens') ? { pathogens: routeParam('pathogens') } : {}),
 })
-const scopeParams = computed(() => ({ country: country.value || undefined,
-  province: country.value === 'CHN' ? province.value || undefined : undefined }))
-const keywordCoverage = useAsync(signal => getVolumeWarningKeywordCoverage(scopeParams.value, signal),
-  () => JSON.stringify(scopeParams.value))
-const MIN_KEYWORD_RECORD_DAYS = 600
 const keyword = ref('')
 const params = () => applied.value
 const req = useAsync((signal) => getVolumeWarnings({ ...params(), history_mode: 'observed' }, signal), params, { datasets: ['daily_count'] })
+const keywordOptions = computed(() => req.data.value?.keyword_dictionary ?? meta.volumeKeywords)
 function submit() {
   if (queryKeyword.value && !keywordOptions.value.some((entry) => entry.keyword === queryKeyword.value)) {
-    validation.value = '请选择固定中文词典中的病原或症状。'
+    validation.value = '请选择词表中的病原或症状。'
     return
   }
   validation.value = ''
-  const next = { country: country.value || undefined, keyword: queryKeyword.value.trim() || undefined,
+  const next = { country: country.value || undefined, keyword: queryKeyword.value?.trim() || undefined,
     ...(province.value ? { province: province.value } : {}) }
   if (JSON.stringify(next) === JSON.stringify(applied.value)) void req.reload()
   else applied.value = next
@@ -86,21 +82,6 @@ const selected = computed(() => {
   if (!item || data?.history_mode !== 'observed' || !data.query_start || !data.query_end || !data.history_today) return item
   return expandHistory(item, data.query_start, data.query_end, data.history_today)
 })
-const keywordDictionary = ref<VolumeKeyword[]>([])
-watch(() => req.data.value?.keyword_dictionary, dictionary => {
-  if (dictionary) keywordDictionary.value = dictionary
-}, { immediate: true })
-const keywordOptions = computed(() => {
-  const covered = new Set((keywordCoverage.data.value?.items ?? [])
-    .filter(item => item.recorded_days >= MIN_KEYWORD_RECORD_DAYS).map(item => item.keyword))
-  return keywordDictionary.value.filter(entry => covered.has(entry.keyword))
-})
-watch([keywordOptions, () => keywordCoverage.loading.value], ([options, loading]) => {
-  if (loading || !keywordCoverage.data.value || !keywordDictionary.value.length || !queryKeyword.value
-      || options.some(entry => entry.keyword === queryKeyword.value)) return
-  queryKeyword.value = options[0]?.keyword ?? ''
-  if (queryKeyword.value) submit()
-}, { immediate: true })
 const keywordGroups = computed(() => [
   { label: '病原', entries: keywordOptions.value.filter((entry) => entry.category === 'pathogen') },
   { label: '症状', entries: keywordOptions.value.filter((entry) => entry.category === 'symptom') },
@@ -252,7 +233,7 @@ const warningOption = computed((): EChartsOption => {
           </ElSelect>
         </label>
         <label class="query-field"><span>病原 / 症状</span>
-          <ElSelect v-model="queryKeyword" filterable clearable :disabled="keywordCoverage.loading.value || !keywordCoverage.data.value" :loading="keywordCoverage.loading.value" placeholder="仅显示近三年记录≥600天" aria-label="查询keyword"
+          <ElSelect v-model="queryKeyword" filterable clearable placeholder="全部病原与症状" aria-label="查询病原或症状"
             data-testid="warning-keyword" class="keyword-select" @change="submit">
             <ElOptionGroup v-for="group in keywordGroups" :key="group.label" :label="group.label">
               <ElOption v-for="entry in group.entries" :key="entry.keyword" :label="entry.keyword" :value="entry.keyword" />
@@ -270,7 +251,7 @@ const warningOption = computed((): EChartsOption => {
 
       <div class="charts-and-alerts">
         <ChartCard class="trend-card" title="声量走势与预测" :source="req.meta.value?.source"
-          :loading="req.loading.value" :has-data="!!req.data.value" :error="req.error.value" :empty="!selected" empty-text="当前地区与关键词下暂无声量记录">
+          :loading="req.loading.value" :has-data="!!req.data.value" :error="req.error.value" :empty="!selected" empty-text="当前地区和关键词尚无已发布的预测结果">
           <template #actions>
             <div v-if="selected" class="range-tabs" role="group" aria-label="图表时间范围"><button type="button" :aria-pressed="chartRange === 'recent'" @click="chartRange = 'recent'">近30天</button><button type="button" :aria-pressed="chartRange === 'all'" @click="chartRange = 'all'">全部历史</button></div>
             <ElSelect v-if="items.length > 1" v-model="keyword" filterable aria-label="预测keyword" data-testid="display-keyword" class="display-keyword">
@@ -281,7 +262,7 @@ const warningOption = computed((): EChartsOption => {
             <div class="chart-context selection"><strong>{{ selected.keyword }}</strong></div>
             <EChart :option="option" height="100%" class="dashboard-chart" @datazoom="updateZoom('volume', $event)" />
             <div class="chart-foot"><span>历史 {{ historicalPeriod }}</span><span>预测 {{ forecastPeriod }}</span></div>
-            <p v-if="!forecast.length" class="inline-note">预测需至少14个连续已完成日；已发布日无声量记录按0计算。</p>
+            <p v-if="!forecast.length" class="inline-note">{{ selected.continuous_days < 14 ? '预测需要连续14天已发布的日数据，缺少声量的已发布日按0计算。' : '查询截止日的预测尚未发布。' }}</p>
           </template>
         </ChartCard>
 

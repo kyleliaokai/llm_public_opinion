@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from app.core.date_ranges import latest_three_years
 from app.dicts.repo import list_pathogens, list_provinces
+from app.dicts.volume_keywords import matching_aliases
 from app.embedded.store import current
 from app.providers.results import ResultSource
 from app.providers.volume import RealVolumeProvider
@@ -176,8 +177,8 @@ class EmbeddedResults(ResultSource):
         return coverage, rows
 
     def warning_observation_data(self, country, province, keywords, start, end):
-        where = 'keyword IN (SELECT unnest(?::VARCHAR[])) AND stat_date BETWEEN ? AND ?'
-        values = [list(keywords), start, end]
+        where = 'strip_accents(lower(trim(keyword))) IN (SELECT unnest(?::VARCHAR[])) AND stat_date BETWEEN ? AND ?'
+        values = [matching_aliases(keywords), start, end]
         if country:
             where += ' AND country_iso3=?'
             values.append(country)

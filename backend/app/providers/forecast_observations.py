@@ -1,12 +1,11 @@
 """Join saved predictions to observed counts; HTTP reads never fit a forecast."""
-from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 
 from app.analytics.forecast_table import response_row
 from app.analytics.volume_publication import INPUT_POLICY, aggregate_series, fill_published_zero_days
 from app.analytics.volume_warning import LOOKBACK_DAYS, WEEK, anomaly, mem_threshold
 from app.dicts.repo import load_normalizer
-from app.dicts.volume_keywords import KEYWORD_CATEGORY
+from app.dicts.volume_keywords import KEYWORD_CATEGORY, canonical_keyword
 
 
 def _history_window_lookup(counts):
@@ -39,18 +38,32 @@ def hydrate_rows(source, rows, country, province, start, end, *, include_history
     # Full-history observations must include early dates, even outside the latest MEM training window.
     first = min(start, min(origins)) if include_history else max(origins)
     lower = date.fromordinal(max(1, first.toordinal() - LOOKBACK_DAYS))
+    return _join_observations(source, rows, keywords, country, province, lower, start, end, include_history)
+
+
+def observed_history(source, keyword, country, province, start, end):
+    """A newly added keyword may have published counts before its first forecast batch."""
+    lower = date.fromordinal(max(1, end.toordinal() - LOOKBACK_DAYS))
+    return _join_observations(source, [], [keyword], country, province, min(lower, start), start, end, True)
+
+
+def _join_observations(source, rows, keywords, country, province, lower, start, end, include_history):
     raw, days = source.warning_observation_data(country, province, keywords, lower, end)
-    mapped = aggregate_series(raw, load_normalizer(source._engine), KEYWORD_CATEGORY)
-    series = fill_published_zero_days({(country or '', province or '', word):
-                mapped.get((country or '', province or '', word), {}) for word in keywords}, days)
-    by_keyword = defaultdict(dict)
+    mapped = aggregate_series(raw, load_normalizer(source._engine), KEYWORD_CATEGORY, canonical_keyword)
+    by_keyword = {word: {} for word in keywords}
     for row in rows:
         by_keyword[row['keyword']][str(row['origin_date'])[:10]] = row
+    selected = {(country or '', province or '', word): mapped.get((country or '', province or '', word), {})
+                for word in keywords}
+    series = fill_published_zero_days(selected, days)
     output = []
     for keyword, records in by_keyword.items():
-        counts = series[(country or '', province or '', keyword)]
+        key = (country or '', province or '', keyword)
+        counts = series[key]
+        if not records and selected[key].keys().isdisjoint(counts):
+            continue
         history_window = _history_window_lookup(counts)
-        reference_date = min(end, max(date.fromisoformat(stamp) for stamp in records))
+        reference_date = min(end, date.fromisoformat(max(records or counts)))
         reference = mem_threshold(counts, reference_date)
         stamps = set(records)
         if include_history:

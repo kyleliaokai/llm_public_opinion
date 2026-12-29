@@ -3,7 +3,7 @@ from bisect import bisect_left, bisect_right
 from datetime import date
 
 from app.core.date_ranges import latest_three_years
-from app.dicts.volume_keywords import KEYWORD_CATEGORY
+from app.dicts.volume_keywords import canonical_keyword
 
 
 def keyword_coverage(first_seen, published_days, fallback):
@@ -14,10 +14,14 @@ def keyword_coverage(first_seen, published_days, fallback):
     start, end = latest_three_years(days[-1], fallback)
     visible = days[bisect_left(days, start):bisect_right(days, end)]
     items = []
-    for keyword, raw_first in sorted(first_seen.items()):
-        if keyword not in KEYWORD_CATEGORY:
+    earliest = {}
+    for raw_keyword, raw_first in first_seen.items():
+        keyword = canonical_keyword(raw_keyword)
+        if not keyword:
             continue
         first = raw_first if isinstance(raw_first, date) else date.fromisoformat(str(raw_first)[:10])
+        earliest[keyword] = min(first, earliest.get(keyword, first))
+    for keyword, first in sorted(earliest.items()):
         index = bisect_left(visible, max(start, first))
         if index < len(visible):
             items.append({'keyword': keyword, 'recorded_days': len(visible)-index,
