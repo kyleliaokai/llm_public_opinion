@@ -219,8 +219,8 @@ class EmbeddedResults(ResultSource):
         from app.dicts.volume_keywords import DICTIONARY_VERSION
         if not keywords:
             return []
-        region = 'country_code=?' if country else "country_code<>''"
-        params = ([country] if country else []) + [province or '', origin, SCHEMA_VERSION,
+        region = 'country_code=?' if country is not None else "country_code<>''"
+        params = ([country] if country is not None else []) + [province or '', origin, SCHEMA_VERSION,
                   MODEL_VERSION, RULE_VERSION, DICTIONARY_VERSION, list(keywords)]
         return self.query_local('SELECT country_code,province_code,keyword,payload FROM warnings '
             f'WHERE {region} AND province_code=? AND origin_date=? AND schema_version=? AND model_version=? '

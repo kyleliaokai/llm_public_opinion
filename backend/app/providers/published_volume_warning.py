@@ -95,11 +95,6 @@ def published_volume_warning(engine, settings, source, filters, cache, days=90, 
     key = ("published-volume-forecast-history-v7", FORECAST_VERSION, history_mode, identity, filters.country, filters.province,
            filters.start if explicit_range else None, end if explicit_range else None, days,
            explicit_range, keywords, today, MODEL_VERSION, RULE_VERSION, DICTIONARY_VERSION)
-    if settings.offline:
-        saved = cache.peek(key)
-        if saved is None:
-            raise HTTPException(503, "离线模式下没有该筛选的声量预测缓存")
-        return {**saved, "stale": True, "reason": "离线模式，展示最近成功查询的声量预测缓存"}
 
     def load():
         options = {'include_history': False} if history_mode == 'none' else {}
@@ -121,6 +116,15 @@ def published_volume_warning(engine, settings, source, filters, cache, days=90, 
             result.update(history_mode=history_mode, history_today=today.isoformat())
         return result
 
+    return _cached_warning(settings, cache, key, load)
+
+
+def _cached_warning(settings, cache, key, load):
+    if settings.offline:
+        saved = cache.peek(key)
+        if saved is None:
+            raise HTTPException(503, "离线模式下没有该筛选的声量预测缓存")
+        return {**saved, "stale": True, "reason": "离线模式，展示最近成功查询的声量预测缓存"}
     try:
         return cache.get(key, load)
     except pymysql.MySQLError as exc:
@@ -133,11 +137,19 @@ def published_volume_warning(engine, settings, source, filters, cache, days=90, 
 
 
 def published_forecast_warning(engine, settings, source, filters, cache):
-    from dataclasses import replace
-    names = tuple(item["name_zh"] for item in list_pathogens(engine)
-                  if not filters.pathogens or item["code"] in filters.pathogens)
-    # This KPI consumes only the forecast at the selected cutoff, never historical observations.
-    # The full-history warning page retains its original range.
+    # The overview needs only the saved grades for one forecast batch.
+    names = {item["name_zh"] for item in list_pathogens(engine)
+             if not filters.pathogens or item["code"] in filters.pathogens}
+    keywords = tuple(sorted(names.intersection(KEYWORD_CATEGORY)))
     cutoff = min(filters.end, datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=1))
-    return published_volume_warning(engine, settings, source, replace(filters, start=cutoff), cache, explicit_range=True,
-                                    allowed_keywords=names)
+    snapshot = source.snapshot_id() if isinstance(source, EmbeddedResults) else None
+    key = ("overview-forecast-v1", settings.mysql_host, settings.mysql_port, settings.mysql_database,
+           settings.mysql_volume_warning_table, snapshot, filters.country, filters.province, cutoff,
+           keywords, FORECAST_VERSION, MODEL_VERSION, RULE_VERSION, DICTIONARY_VERSION)
+
+    def load():
+        rows = source.volume_warning_country_forecasts(filters.country or "", filters.province, keywords, cutoff)
+        items = [json.loads(row["payload"]) if isinstance(row["payload"], str) else row["payload"] for row in rows]
+        return {"items": items, "reason": None if items else "查询截止日对应的预测批次尚未发布"}
+
+    return _cached_warning(settings, cache, key, load)

@@ -1,14 +1,39 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 from sqlalchemy import insert
 
+from app.core.config import Settings
 from app.core.filters import Filters
+from app.providers.results import ResultSource
 from app.providers.volume import MockVolumeProvider
 from app.store.schema import pathogen
 
 F30 = Filters((), None, None, date(2026, 8, 13), date(2026, 9, 11))
+
+
+def test_remote_volume_reads_complete_range_in_bounded_batches():
+    connection = MagicMock()
+    cursor = connection.cursor.return_value.__enter__.return_value
+    source = ResultSource(Settings(), connect=MagicMock(return_value=connection))
+    start = date(2026, 9, 29)
+    end = start + timedelta(days=90)
+
+    def batch():
+        sql, (lower, upper) = cursor.execute.call_args.args
+        assert "volume_type = 'true'" in sql
+        assert "stat_date >= %s AND stat_date < %s" in sql
+        first = date.fromisoformat(lower)
+        days = (date.fromisoformat(upper) - first).days
+        assert 0 < days <= 15
+        return [{"stat_date": first + timedelta(days=i)} for i in range(days)]
+
+    cursor.fetchall.side_effect = batch
+    rows = source.remote_daily_counts(start, end)
+    assert [row["stat_date"] for row in rows] == [start + timedelta(days=i) for i in range(91)]
+    connection.close.assert_called_once()
 
 
 @pytest.fixture

@@ -1,4 +1,30 @@
+from datetime import date
+from unittest.mock import Mock
+
 from app.analytics.surge import surge_stat
+from app.core.config import Settings
+from app.core.filters import Filters
+from app.providers.cache import QueryCache
+from app.providers.published_volume_warning import published_forecast_warning
+from app.providers.results import ResultSource
+
+
+def test_global_kpi_reads_only_the_published_forecast_batch(engine):
+    settings = Settings(offline=False)
+    source = ResultSource(settings, engine=engine)
+    cutoff = date(2026, 9, 11)
+    filters = Filters(("influenza",), None, None, date(2026, 6, 14), cutoff)
+    payload = {"keyword": "流感", "forecast": [{"level": "alert", "warning_grade": 2}]}
+    source.query = Mock(return_value=[{"payload": payload}])
+    source.volume_warning_rows = Mock(side_effect=AssertionError("Unexpected history query"))
+
+    result = published_forecast_warning(engine, settings, source, filters, QueryCache())
+
+    assert result == {"items": [payload], "reason": None}
+    source.query.assert_called_once()
+    sql, params = source.query.call_args.args
+    assert "country_code=%s" in sql and "origin_date=%s" in sql
+    assert params == ("", "", cutoff, "流感")
 
 
 def test_surge_stat_rules():

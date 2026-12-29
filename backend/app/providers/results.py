@@ -83,11 +83,28 @@ class ResultSource(MySQLSource):
 
     def remote_daily_counts(self, start: date, end: date) -> list[dict]:
         """Online queries must not mistake old empty local partitions for source data."""
-        return self._daily_cache.get((start, end), lambda: self.query(
-            "SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
-            f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
-            "GROUP BY stat_date, scope, keyword, province_name, country",
-            (start.isoformat(), (end + timedelta(days=1)).isoformat())))
+        def load():
+            # GROUP BY includes the day, so disjoint batches need no further aggregation.
+            # Keep them in one transaction and only cache a complete result.
+            sql = ("SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
+                   f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
+                   "GROUP BY stat_date, scope, keyword, province_name, country")
+            rows = []
+            lower, stop = start, end + timedelta(days=1)
+            connection = self._conn()
+            try:
+                connection.begin()
+                with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+                    while lower < stop:
+                        upper = lower + min(timedelta(days=15), stop - lower)
+                        self._run(cursor, sql, (lower.isoformat(), upper.isoformat()))
+                        rows.extend(cursor.fetchall())
+                        lower = upper
+                return rows
+            finally:
+                connection.close()
+
+        return self._daily_cache.get((start, end), load)
 
     def ingest_country_volume(self, start: date | None, end: date | None) -> dict:
         def load():
@@ -187,8 +204,9 @@ class ResultSource(MySQLSource):
         if not keywords:
             return []
         table = f"`{self._settings.mysql_database}`.`{self._settings.mysql_volume_warning_table}`"
-        region = 'country_code=%s' if country else "country_code<>''"
-        params = ((country,) if country else ()) + (province or '', origin, *keywords)
+        # None selects the country carousel, while '' selects the global aggregate.
+        region = 'country_code=%s' if country is not None else "country_code<>''"
+        params = ((country,) if country is not None else ()) + (province or '', origin, *keywords)
         sql = (f"SELECT {','.join(COLUMNS)} FROM {table} WHERE {region} "
                'AND province_code=%s AND origin_date=%s AND keyword IN (' + ','.join(['%s'] * len(keywords)) + ')')
         return self._cached(('overview-country-forecasts-arrays-v1', *params),
