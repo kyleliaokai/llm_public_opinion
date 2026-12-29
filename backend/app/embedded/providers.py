@@ -9,6 +9,7 @@ from app.dicts.repo import list_pathogens, list_provinces
 from app.embedded.store import current
 from app.providers.results import ResultSource
 from app.providers.volume import RealVolumeProvider
+from app.sync.mysql_veracity import volume_counts
 
 
 class EmbeddedResults(ResultSource):
@@ -93,14 +94,14 @@ class EmbeddedResults(ResultSource):
         if dataset in ('domestic', 'overseas'):
             rows = self.query_local('SELECT SUM(total) AS total FROM news_daily WHERE dataset=?', [dataset])
         else:
-            table, amount = {'daily_count': ('volume', 'opinion_count'), 'veracity': ('facts', 'amount')}[dataset]
+            table, amount = {'daily_count': ('volume', 'opinion_count'), 'veracity': ('publication', 'total_count')}[dataset]
             rows = self.query_local(f'SELECT SUM({amount}) AS total FROM {table}')
         return {'total': int(rows[0]['total'] or 0), 'estimated': False,
                 'updated_at': self.snapshot.manifest['source_snapshot_at']}
 
     def publication_status(self, dataset):
         if dataset == 'veracity':
-            row = self.query_local('SELECT COUNT(*) AS days,SUM(sample_count) AS rows,MIN(stat_date) AS first,'
+            row = self.query_local('SELECT COUNT(*) AS days,SUM(total_count) AS rows,MIN(stat_date) AS first,'
                                    'MAX(stat_date) AS latest,MAX(updated_at) AS updated_at FROM publication')[0]
         elif dataset == 'volume_warning':
             row = self.query_local('SELECT COUNT(DISTINCT origin_date) AS days,COUNT(*) AS rows,MIN(origin_date) AS first,'
@@ -114,15 +115,10 @@ class EmbeddedResults(ResultSource):
         if dataset in ('domestic', 'overseas'):
             rows = self.query_local('SELECT day,total FROM news_daily WHERE dataset=? ORDER BY day', [dataset])
         else:
-            table, day, amount = {'veracity': ('facts', 'stat_date', 'SUM(amount)'),
+            table, day, amount = {'veracity': ('publication', 'stat_date', 'SUM(total_count)'),
                                    'daily_count': ('volume', 'stat_date', 'SUM(opinion_count)'),
                                    'volume_warning': ('warnings', 'origin_date', 'COUNT(*)')}[dataset]
             rows = self.query_local(f'SELECT CAST({day} AS VARCHAR) AS day,{amount} AS total FROM {table} GROUP BY {day} ORDER BY {day}')
-            if dataset == 'veracity':
-                values = {row['day']: row['total'] for row in rows}
-                for row in self.query_local('SELECT stat_date FROM publication WHERE sample_count=0'):
-                    values.setdefault(str(row['stat_date']), 0)
-                rows = [dict(day=day, total=total) for day, total in sorted(values.items())]
         for row in rows:
             date.fromisoformat(row['day'])
             if row['total'] < 0:
@@ -256,7 +252,7 @@ class EmbeddedVolume(RealVolumeProvider):
 
 def veracity_summary(engine, filters):
     snapshot = current()
-    conditions = ['stat_date BETWEEN ? AND ?', 'stat_date IN (SELECT stat_date FROM publication)']
+    conditions = ['stat_date BETWEEN ? AND ?']
     params = [filters.start, filters.end]
     for field in ('country', 'province'):
         if getattr(filters, field):
@@ -266,26 +262,24 @@ def veracity_summary(engine, filters):
         conditions.append('list_has_any(codes,?::VARCHAR[])')
         params.append(list(filters.pathogens))
     where = ' AND '.join(conditions)
+    measures = ("COALESCE(SUM(amount) FILTER (WHERE metric='total'),0) AS total_count, "
+                "COALESCE(SUM(amount) FILTER (WHERE metric='true'),0) AS true_count, "
+                "COALESCE(SUM(amount) FILTER (WHERE metric='uncertain'),0) AS doubtful_count")
     groups = snapshot.query(
         "SELECT CASE WHEN GROUPING(stat_date)=0 THEN 'daily' WHEN GROUPING(platform)=0 THEN 'platform' ELSE 'total' END AS kind,"
         "CASE WHEN GROUPING(stat_date)=0 THEN CAST(stat_date AS VARCHAR) WHEN GROUPING(platform)=0 THEN platform ELSE '' END AS key,"
-        f'label,SUM(amount) AS amount FROM facts WHERE {where} '
-        'GROUP BY GROUPING SETS ((label),(stat_date,label),(platform,label))', params)
+        f'{measures} FROM facts WHERE {where} GROUP BY GROUPING SETS ((),(stat_date),(platform))', params)
     extra = ' WHERE code IN (SELECT unnest(?::VARCHAR[]))' if filters.pathogens else ''
-    groups += snapshot.query("SELECT 'pathogen' AS kind,code AS key,label,SUM(amount) AS amount FROM "
-                             f'(SELECT unnest(codes) AS code,label,amount FROM facts WHERE {where})'
-                             + extra + ' GROUP BY code,label', params + ([list(filters.pathogens)] if filters.pathogens else []))
-    def counts():
-        return dict(total=0, true=0, false=0, uncertain=0, unknown=0)
+    groups += snapshot.query(f"SELECT 'pathogen' AS kind,code AS key,{measures} FROM "
+                             f'(SELECT unnest(codes) AS code,metric,amount FROM facts WHERE {where})'
+                             + extra + ' GROUP BY code', params + ([list(filters.pathogens)] if filters.pathogens else []))
     published = snapshot.query('SELECT stat_date FROM publication WHERE stat_date BETWEEN ? AND ? ORDER BY stat_date',
                                 [filters.start, filters.end])
-    daily = {str(row['stat_date']): {'date': str(row['stat_date']), **counts()} for row in published}
-    buckets = {'total': {'': counts()}, 'daily': daily, 'platform': {}, 'pathogen': {}}
+    daily = {str(row['stat_date']): {'date': str(row['stat_date']), **volume_counts(0, 0, 0)} for row in published}
+    buckets = {'total': {}, 'daily': daily, 'platform': {}, 'pathogen': {}}
     for row in groups:
-        target = buckets[row['kind']].setdefault(row['key'], counts())
-        amount = int(row['amount'])
-        target['total'] += amount
-        target[row['label']] += amount
+        target = buckets[row['kind']].setdefault(row['key'], {})
+        target.update(volume_counts(row['total_count'], row['true_count'], row['doubtful_count']))
     names = {item['code']: item['name_zh'] for item in list_pathogens(engine)}
     def ranks(kind, names):
         values = [{'name': names.get(key, key), **value, 'rate': value['false']/value['total'] if value['total'] else 0}
@@ -295,7 +289,7 @@ def veracity_summary(engine, filters):
     first, latest = (str(coverage[key]) if coverage[key] else None for key in ('first', 'latest'))
     reason = None
     if not published:
-        reason = f'所选日期范围没有已发布的真伪数据；可查询范围为 {first} 至 {latest}' if latest else '尚无已发布的全量真伪汇总数据'
+        reason = f'所选日期范围没有已发布的真伪数据；可查询范围为 {first} 至 {latest}' if latest else '尚无已发布的声量数据'
     elif not buckets['total']['']['total']:
         reason = '所选日期已发布真伪数据，但当前地区或病原筛选下没有匹配记录'
     expected = (filters.end-filters.start).days+1

@@ -30,10 +30,10 @@ const nodes = computed(() => {
   const counts = (key: string) => tables.value.find((table) => table.key === key)?.total
   const volume = (key: string) => counts(key) == null ? '—' : formatVolume(counts(key)!)
   return [
-    { ...(tables.value.find((table) => table.key === 'veracity') ?? veracity), name: '真伪模型判定采集', where: 'MySQL 真伪汇总', value: volume('veracity'), note: data.value?.config.offline ? '离线缓存' : '真伪汇总表样本总数' },
+    { ...(tables.value.find((table) => table.key === 'veracity') ?? veracity), name: '真伪声量统计', where: 'public_opinion_daily_count', value: volume('veracity'), note: data.value?.config.offline ? '离线缓存' : '已发布总声量' },
     { name: '新闻样本入库', where: 'domestic / overseas', ...mysql,
       value: counts('domestic') == null || counts('overseas') == null ? '—' : formatVolume(counts('domestic')! + counts('overseas')!), note: '国内、国外新闻记录总数' },
-    { ...(tables.value.find((table) => table.key === 'daily_count') ?? mysql), name: '天级声量统计', where: 'public_opinion_daily_count', value: volume('daily_count'), note: '累计声量' },
+    { ...(tables.value.find((table) => table.key === 'daily_count') ?? mysql), name: '判真声量统计', where: 'public_opinion_daily_count', value: volume('daily_count'), note: '累计判真声量' },
     { ...(tables.value.find((table) => table.key === 'volume_warning') ?? pending), name: '声量预警预测', where: 'MySQL 声量预测结果', value: volume('volume_warning'), note: '已保存的声量预测结果' },
   ]
 })
@@ -91,7 +91,7 @@ const symptoms = computed(() => dictionary.value?.symptoms.map((row) => ({ ...ro
             <small>{{ n.note }}</small>
           </div>
         </template>
-        <svg class="branch-arrow" viewBox="0 0 48 200" preserveAspectRatio="none" role="img" aria-label="真伪模型判定采集分别流向新闻入库与声量统计">
+        <svg class="branch-arrow" viewBox="0 0 48 200" preserveAspectRatio="none" role="img" aria-label="真伪声量统计分别流向新闻入库与判真声量统计">
           <path d="M0 100 H20 M20 50 V150 M20 50 H45 M20 150 H45" />
           <path class="arrow-tip" d="M40 47 L47 50 L40 53 Z M40 147 L47 150 L40 153 Z" />
         </svg>

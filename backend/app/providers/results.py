@@ -208,7 +208,7 @@ class ResultSource(MySQLSource):
         settings = self._settings
         if dataset == "veracity":
             table = settings.mysql_publication_table
-            query = ("SELECT COUNT(*) AS days,SUM(sample_count) AS rows_count,MIN(stat_date) AS first,"
+            query = ("SELECT COUNT(*) AS days,NULL AS rows_count,MIN(stat_date) AS first,"
                      "MAX(stat_date) AS latest,MAX(updated_at) AS updated_at FROM "
                      f"`{settings.mysql_database}`.`{table}` WHERE status='published' AND schema_version=2")
         elif dataset == "volume_warning":
@@ -219,18 +219,19 @@ class ResultSource(MySQLSource):
         else:
             raise ValueError("Unknown publication dataset")
         row = self._cached(("publication-status", dataset), lambda: self.query(query)[0])
-        return {"days": int(row["days"]), "rows": int(row["rows_count"] or 0),
+        return {"days": int(row["days"]), "rows": int(row["rows_count"]) if row["rows_count"] is not None else None,
                 **{name: str(row[name]) if row[name] is not None else None for name in ("first", "latest", "updated_at")}}
 
     def ingest_total(self, dataset: str) -> dict:
         """Whole-table business totals, independent of local partitions and page filters."""
         settings = self._settings
+        if dataset == "veracity":
+            total = sum(row["total"] for row in self.ingest_daily_series(dataset))
+            return {"total": total, "estimated": False}
         table, expression = {
             "domestic": (self._opinion_tables["domestic"], "COUNT(*)"),
             "overseas": (self._opinion_tables["overseas"], "COUNT(*)"),
             "daily_count": (self.true_volume_table, "COALESCE(SUM(opinion_count), 0)"),
-            "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`",
-                         "COALESCE(SUM(sample_count), 0)"),
         }[dataset]
 
         def load():
@@ -254,9 +255,13 @@ class ResultSource(MySQLSource):
             table = self._opinion_tables[dataset]
             day = "LEFT(REPLACE(pub_time, '/', '-'), 10)"
             sql = f"SELECT {day} AS day, COUNT(*) AS total FROM {table} GROUP BY {day}"
+        elif dataset == "veracity":
+            sql = (f"SELECT p.stat_date AS day, COALESCE(d.total, 0) AS total FROM {self.publication_table} p "
+                   f"LEFT JOIN (SELECT stat_date, SUM(opinion_count) AS total FROM {self.daily_count_table} "
+                   "WHERE volume_type='total' GROUP BY stat_date) d ON d.stat_date=p.stat_date "
+                   "WHERE p.status='published' AND p.schema_version=2")
         else:
             table, day, amount = {
-                "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`", "stat_date", "SUM(sample_count)"),
                 "daily_count": (self.true_volume_table, "stat_date", "SUM(opinion_count)"),
                 "volume_warning": (f"`{settings.mysql_database}`.`{settings.mysql_volume_warning_table}`", "origin_date", "COUNT(*)"),
             }[dataset]
@@ -270,13 +275,6 @@ class ResultSource(MySQLSource):
                 with connection.cursor(pymysql.cursors.DictCursor) as cursor:
                     self._run(cursor, sql)
                     values = {str(row["day"])[:10]: int(row["total"]) for row in cursor.fetchall()}
-                    if dataset == "veracity":
-                        # Only a completed publication with zero samples can establish a missing zero day.
-                        self._run(cursor, f"SELECT stat_date FROM `{settings.mysql_database}`."
-                                  f"`{settings.mysql_publication_table}` WHERE status='published' "
-                                  "AND schema_version=2 AND sample_count=0")
-                        for row in cursor.fetchall():
-                            values.setdefault(str(row["stat_date"])[:10], 0)
                     for day, total in values.items():
                         date.fromisoformat(day)
                         if total < 0:

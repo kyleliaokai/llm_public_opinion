@@ -4,6 +4,7 @@ import json
 import math
 from dataclasses import asdict
 from datetime import date
+from functools import lru_cache
 from itertools import zip_longest
 
 import pymysql
@@ -13,9 +14,9 @@ from app.core.filters import Filters
 from app.dicts.repo import load_normalizer
 from app.store.db import meta_get
 from app.store.schema import country, pathogen, province, veracity_daily, veracity_day_state
-from app.sync.mysql_veracity import MySQLVeracitySource
+from app.sync.mysql_veracity import MySQLVeracitySource, volume_counts
 from app.sync.source import MySQLSource, VeracitySource, publication_date
-from app.sync.veracity import veracity_cache_identity, veracity_fingerprint
+from app.sync.veracity import veracity_fingerprint
 
 LABELS = {"真": "true", "假": "false", "存疑": "uncertain"}
 PARTITIONS = (("domestic", "-"), ("domestic", "/"), ("overseas", "-"), ("overseas", "/"))
@@ -28,8 +29,9 @@ def _counts() -> dict:
 
 
 def query_veracity(engine: Engine, f: Filters, source: VeracitySource, cache=None, offline=False) -> dict:
+    fingerprint = veracity_fingerprint(engine, source)
     if isinstance(source, MySQLVeracitySource):
-        key = ("mysql-summary-v1", veracity_fingerprint(engine, source), f.start, f.end,
+        key = ("volume-summary-v1", fingerprint, f.start, f.end,
                f.country, f.province, f.pathogens)
         if offline:
             saved = cache.peek(key) if cache is not None else None
@@ -44,7 +46,6 @@ def query_veracity(engine: Engine, f: Filters, source: VeracitySource, cache=Non
                 if saved is None:
                     raise
                 return {**saved, "stale": True, "reason": "MySQL 暂不可用，展示最近成功查询的缓存结果"}
-    fingerprint = veracity_cache_identity(engine, source, offline)
     if cache is None:
         return _summary(engine, f, fingerprint)
     key = ("stream-top7-v1", fingerprint, meta_get(engine, "veracity_revision"), f.start, f.end,
@@ -53,32 +54,32 @@ def query_veracity(engine: Engine, f: Filters, source: VeracitySource, cache=Non
 
 
 def _mysql_summary(engine: Engine, f: Filters, source: MySQLVeracitySource) -> dict:
-    coverage, published, rows = source.query_summary(f.start, f.end, bool(f.country or f.province))
     normalizer = load_normalizer(engine)
     with engine.connect() as conn:
         names = dict(conn.execute(select(pathogen.c.code, pathogen.c.name_zh)).all())
-    daily = {str(row["stat_date"])[:10]: {"date": str(row["stat_date"])[:10], **_counts()}
-             for row in published}
-    total, platforms, pathogens = _counts(), {}, {}
-    for row in rows:
-        if f.country or f.province:
-            iso, province_code = normalizer.region(
-                row["country"], row["province"] if row["scope"] != "overseas" else None)
-            if (f.country and iso != f.country) or (f.province and province_code != f.province):
+    region = lru_cache(maxsize=8192)(normalizer.region)
+    pathogen_codes = lru_cache(maxsize=65536)(normalizer.pathogens)
+    selected = set(f.pathogens)
+    with source.query_summary(f.start, f.end, bool(f.country or f.province)) as (coverage, published, rows):
+        daily = {str(row["stat_date"])[:10]: {"date": str(row["stat_date"])[:10], **_counts()}
+                 for row in published}
+        total, platforms, pathogens = _counts(), {}, {}
+        for row in rows:
+            if f.country or f.province:
+                iso, province_code = region(row["country"], row["province_name"])
+                if (f.country and iso != f.country) or (f.province and province_code != f.province):
+                    continue
+            codes, _ = pathogen_codes(row["keyword"])
+            if selected and selected.isdisjoint(codes):
                 continue
-        keywords = json.loads(row["keywords"]) if isinstance(row["keywords"], str) else row["keywords"]
-        codes, _ = normalizer.pathogens(";".join(keywords))
-        if f.pathogens and not set(f.pathogens).intersection(codes):
-            continue
-        amount = int(row["sample_count"])
-        label = LABELS.get(row["label"], "unknown")
-        platform = (row["source"] or "").strip() or "未知来源"
-        groups = [total, daily[str(row["stat_date"])[:10]], platforms.setdefault(platform, _counts())]
-        groups.extend(pathogens.setdefault(code, _counts()) for code in codes
-                      if not f.pathogens or code in f.pathogens)
-        for group in groups:
-            group["total"] += amount
-            group[label] += amount
+            counts = volume_counts(row["total_count"], row["true_count"], row["doubtful_count"])
+            platform = (row["source"] or "").strip() or "未知来源"
+            groups = [total, daily[str(row["stat_date"])[:10]], platforms.setdefault(platform, _counts())]
+            groups.extend(pathogens.setdefault(code, _counts()) for code in codes
+                          if not selected or code in selected)
+            for group in groups:
+                for metric, amount in counts.items():
+                    group[metric] += amount
 
     def ranks(groups, titles):
         items = [{"name": titles.get(key, key), **value,
@@ -92,7 +93,7 @@ def _mysql_summary(engine: Engine, f: Filters, source: MySQLVeracitySource) -> d
     reason = None
     if not published:
         reason = (f"所选日期范围没有已发布的真伪数据；可查询范围为 {first} 至 {latest}"
-                  if latest else "MySQL 尚无已发布的全量真伪汇总数据")
+                  if latest else "MySQL 尚无已发布的声量数据")
     elif not total["total"]:
         reason = "所选日期已发布真伪数据，但当前地区或病原筛选下没有匹配记录"
     return {"sum": total, "daily": list(daily.values()), "platforms": ranks(platforms, {})[:7],

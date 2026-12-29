@@ -1,6 +1,7 @@
 import hashlib
 import json
 import time
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date
 
@@ -9,11 +10,22 @@ import pymysql.cursors
 from app.sync.source import MySQLSource
 
 
+class InvalidVolumeCounts(ValueError):
+    pass
+
+
+def volume_counts(total, true, doubtful):
+    total, true, doubtful = int(total), int(true), int(doubtful)
+    residual = total - true - doubtful
+    if min(true, doubtful, residual) < 0:
+        raise InvalidVolumeCounts("声量数据异常，判真、存疑或推算判假声量为负，请核对两张声量表")
+    return {"total": total, "true": true, "uncertain": doubtful, "false": residual, "unknown": 0}
+
+
 @dataclass(frozen=True)
 class MySQLPublication:
     day: date
     revision: str
-    sample_count: int
 
 
 class MySQLVeracitySource(MySQLSource):
@@ -22,8 +34,6 @@ class MySQLVeracitySource(MySQLSource):
             super().__init__(settings)
         else:
             super().__init__(settings, connect)
-        self._summary_table = f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`"
-        self._publication_table = f"`{settings.mysql_database}`.`{settings.mysql_publication_table}`"
         self._heartbeat = heartbeat
         self.retry_days = set(retry_days)
         self._days = {}
@@ -31,8 +41,8 @@ class MySQLVeracitySource(MySQLSource):
 
     def news_identity(self) -> str:
         settings = self._settings
-        value = ("mysql-full-classification-v2", settings.mysql_host, settings.mysql_port,
-                 self._summary_table, self._publication_table)
+        value = ("mysql-veracity-volumes-v1", settings.mysql_host, settings.mysql_port,
+                 self.daily_count_table, self.doubtful_table, self.publication_table)
         return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
     def _query(self, connection, sql, parameters=()):
@@ -40,34 +50,51 @@ class MySQLVeracitySource(MySQLSource):
             self._run(cursor, sql, parameters)
             return cursor.fetchall()
 
+    def _volume_groups(self, connection, days, regions):
+        dimensions = "stat_date, source, keyword"
+        if regions:
+            dimensions += ", country, province_name"
+        # UNION ALL keeps each measure independent even when one class has no row.
+        sql = f"""
+            SELECT {dimensions},
+                   SUM(CASE WHEN metric = 'total' THEN opinion_count ELSE 0 END) AS total_count,
+                   SUM(CASE WHEN metric = 'true' THEN opinion_count ELSE 0 END) AS true_count,
+                   SUM(CASE WHEN metric = 'uncertain' THEN opinion_count ELSE 0 END) AS doubtful_count
+            FROM (
+                SELECT {dimensions}, volume_type AS metric, opinion_count
+                FROM {self.daily_count_table} WHERE stat_date BETWEEN %s AND %s
+                UNION ALL
+                SELECT {dimensions}, 'uncertain' AS metric, opinion_count
+                FROM {self.doubtful_table} WHERE stat_date BETWEEN %s AND %s
+            ) AS volumes
+            WHERE stat_date IN (SELECT stat_date FROM {self.publication_table}
+                                WHERE status = 'published' AND schema_version = 2)
+            GROUP BY {dimensions}
+        """
+        # Bound the UNION's temporary table and stream large region breakdowns.
+        with connection.cursor(pymysql.cursors.SSDictCursor) as cursor:
+            for index in range(0, len(days), 7):
+                batch = days[index:index + 7]
+                start, end = batch[0], batch[-1]
+                self._run(cursor, sql, (start, end, start, end))
+                yield from cursor
+
+    @contextmanager
     def query_summary(self, start: date, end: date, regions=False):
         settings = self._settings.model_copy(update={
             "mysql_connect_timeout": min(self._settings.mysql_connect_timeout, 5),
-            # A full-range classification summary may scan and aggregate a large
-            # published dataset. Honor the configured read timeout for this fallback.
-            "mysql_read_timeout": self._settings.mysql_read_timeout,
         })
         connection = MySQLSource(settings, self._connect)._conn()
         try:
             connection.begin()
             coverage = self._query(connection, "SELECT MIN(stat_date) AS first, MAX(stat_date) AS latest FROM " +
-                                   self._publication_table + " WHERE status = %s AND schema_version = %s",
+                                   self.publication_table + " WHERE status = %s AND schema_version = %s",
                                    ("published", 2))[0]
-            days = self._query(connection, "SELECT stat_date FROM " + self._publication_table +
+            days = self._query(connection, "SELECT stat_date FROM " + self.publication_table +
                                " WHERE status = %s AND schema_version = %s AND stat_date BETWEEN %s AND %s"
                                " ORDER BY stat_date", ("published", 2, start, end))
-            rows = []
-            if days:
-                dimensions = ["s.stat_date", "s.source", "s.keywords", "s.label"]
-                if regions:
-                    dimensions.extend(["s.scope", "s.country", "s.province"])
-                rows = self._query(connection, "SELECT " + ", ".join(dimensions) +
-                                   ", SUM(s.sample_count) AS sample_count FROM " + self._summary_table +
-                                   " AS s JOIN " + self._publication_table +
-                                   " AS p ON p.stat_date = s.stat_date WHERE p.status = %s"
-                                   " AND p.schema_version = %s AND s.stat_date BETWEEN %s AND %s GROUP BY " +
-                                   ", ".join(dimensions), ("published", 2, start, end))
-            return coverage, days, rows
+            with closing(self._volume_groups(connection, [row["stat_date"] for row in days], regions)) as rows:
+                yield coverage, days, rows
         finally:
             try:
                 connection.rollback()
@@ -85,26 +112,25 @@ class MySQLVeracitySource(MySQLSource):
             parameters.append(end)
         connection = self._conn()
         try:
-            rows = self._query(connection, "SELECT stat_date, revision, sample_count FROM " +
-                               self._publication_table + " WHERE " + " AND ".join(conditions) +
+            rows = self._query(connection, "SELECT stat_date, revision FROM " +
+                               self.publication_table + " WHERE " + " AND ".join(conditions) +
                                " ORDER BY stat_date", tuple(parameters))
         finally:
             connection.close()
         self._days = {}
         for row in rows:
             day = date.fromisoformat(str(row["stat_date"])[:10])
-            if len(row["revision"]) != 64 or row["sample_count"] < 0:
-                raise ValueError("MySQL 分类发布记录无效")
-            self._days[day] = MySQLPublication(day, row["revision"], row["sample_count"])
+            if len(row["revision"]) != 64:
+                raise ValueError("MySQL 声量发布记录无效")
+            self._days[day] = MySQLPublication(day, row["revision"])
         return self._days
 
     def _verify(self, connection, publication):
-        rows = self._query(connection, "SELECT revision, sample_count FROM " + self._publication_table +
+        rows = self._query(connection, "SELECT revision FROM " + self.publication_table +
                            " WHERE stat_date = %s AND status = %s AND schema_version = %s",
                            (publication.day, "published", 2))
-        if (len(rows) != 1 or rows[0]["revision"] != publication.revision
-                or rows[0]["sample_count"] != publication.sample_count):
-            raise ValueError(f"{publication.day} MySQL 分类结果已更新，等待下次同步")
+        if len(rows) != 1 or rows[0]["revision"] != publication.revision:
+            raise ValueError(f"{publication.day} MySQL 声量已更新，等待下次同步")
 
     def verify(self, publication):
         connection = self._conn()
@@ -122,36 +148,27 @@ class MySQLVeracitySource(MySQLSource):
         connection = self._conn()
         try:
             self._verify(connection, publication)
-            rows = self._query(connection, "SELECT scope, country, province, source, keywords, label, "
-                               "sample_count, scored_count FROM " + self._summary_table +
-                               " WHERE stat_date = %s ORDER BY group_key", (day,))
+            rows = list(self._volume_groups(connection, [day], regions=True))
             self._verify(connection, publication)
         finally:
             connection.close()
         self.timings["read_seconds"] += time.perf_counter() - started
-        groups, count = {}, 0
+        groups = {}
         started = time.perf_counter()
         for row in rows:
             if self._heartbeat:
                 self._heartbeat()
             if time.monotonic() > deadline:
-                raise TimeoutError("单日分类汇总超过时间限制，下次重试")
-            keywords = json.loads(row["keywords"]) if isinstance(row["keywords"], str) else row["keywords"]
-            if (not isinstance(keywords, list) or any(not isinstance(word, str) for word in keywords)
-                    or row["label"] not in ("真", "假", "存疑", "未分类")
-                    or row["sample_count"] < 0 or not 0 <= row["scored_count"] <= row["sample_count"]):
-                raise ValueError("MySQL 分类汇总字段不合法")
-            group = _group({"scope": row["scope"], "country": row["country"], "province": row["province"],
-                            "source": row["source"], "keyword": ";".join(keywords),
-                            "classification_label": row["label"]}, normalizer)
-            key = group["group_key"]
-            if key not in groups:
-                groups[key] = {**group, "sample_count": 0, "scored_count": 0}
-            groups[key]["sample_count"] += row["sample_count"]
-            groups[key]["scored_count"] += row["scored_count"]
-            count += row["sample_count"]
-        if count != publication.sample_count:
-            raise ValueError("MySQL 分类汇总数量与发布记录不一致")
+                raise TimeoutError("单日声量汇总超过时间限制，下次重试")
+            counts = volume_counts(row["total_count"], row["true_count"], row["doubtful_count"])
+            for label, metric in (("真", "true"), ("存疑", "uncertain"), ("假", "false")):
+                if not counts[metric]:
+                    continue
+                group = _group({"scope": "unknown", "country": row["country"], "province": row["province_name"],
+                                "source": row["source"], "keyword": row["keyword"],
+                                "classification_label": label}, normalizer)
+                target = groups.setdefault(group["group_key"], {**group, "sample_count": 0})
+                target["sample_count"] += counts[metric]
         self.timings["aggregate_seconds"] += time.perf_counter() - started
         yield list(groups.values())
         self.verify(publication)

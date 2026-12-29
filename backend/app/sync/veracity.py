@@ -58,15 +58,6 @@ def veracity_fingerprint(engine: Engine, source: VeracitySource) -> str:
     return hashlib.sha256(_json(value).encode()).hexdigest()
 
 
-def veracity_cache_identity(engine: Engine, source: VeracitySource, offline=False) -> str:
-    if offline:
-        with engine.connect() as conn:
-            latest = conn.execute(select(veracity_day_state.c.fingerprint).order_by(
-                veracity_day_state.c.finished_at.desc(), veracity_day_state.c.stat_date.desc()).limit(1)).scalar()
-        return latest.split(":", 1)[0] if latest else ""
-    return veracity_fingerprint(engine, source)
-
-
 def _group(row: dict, normalizer) -> dict:
     scope = row["scope"]
     if scope not in ("domestic", "overseas", "unknown"):

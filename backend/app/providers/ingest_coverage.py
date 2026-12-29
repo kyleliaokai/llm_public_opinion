@@ -5,8 +5,8 @@ from datetime import date, datetime, timedelta
 import pymysql
 from fastapi import HTTPException
 
-DATASETS = {"veracity": "真伪判定样本", "domestic": "国内新闻", "overseas": "国外新闻",
-            "daily_count": "声量", "volume_warning": "声量预测结果"}
+DATASETS = {"veracity": "总声量", "domestic": "国内新闻", "overseas": "国外新闻",
+            "daily_count": "判真声量", "volume_warning": "声量预测结果"}
 
 
 def ranges(days):

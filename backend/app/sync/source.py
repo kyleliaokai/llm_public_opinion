@@ -59,9 +59,11 @@ class MySQLSource:
             "domestic": f"`{settings.mysql_database}`.`{settings.mysql_domestic_table}`",
             "overseas": f"`{settings.mysql_database}`.`{settings.mysql_overseas_table}`",
         }
-        daily_count = f"`{settings.mysql_database}`.`{settings.mysql_daily_count_table}`"
+        self.daily_count_table = f"`{settings.mysql_database}`.`{settings.mysql_daily_count_table}`"
+        self.doubtful_table = f"`{settings.mysql_database}`.`{settings.mysql_doubtful_daily_count_table}`"
+        self.publication_table = f"`{settings.mysql_database}`.`{settings.mysql_publication_table}`"
         # 'total' already includes 'true'. Filter before any grouping or snapshot copy.
-        self.true_volume_table = f"(SELECT * FROM {daily_count} WHERE volume_type = 'true') AS true_volume"
+        self.true_volume_table = f"(SELECT * FROM {self.daily_count_table} WHERE volume_type = 'true') AS true_volume"
         # Retained only in the cache fingerprint so existing main-database caches stay valid.
         self._legacy_warning_identity = f"`{settings.mysql_warning_database}`.`{settings.mysql_warning_table}`"
 
