@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+from bisect import bisect_right
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -31,7 +32,12 @@ def resource_json(name):
 
 DICTIONARY = resource_json("volume_keywords_zh.json")
 CATEGORIES = {item["keyword"]: item["category"] for item in DICTIONARY["entries"]}
+CANONICAL_KEYWORDS = {word.casefold(): word for word in CATEGORIES}
 DICTIONARY_VERSION = hashlib.sha256(json.dumps(DICTIONARY, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def canonical_keyword(raw):
+    return CANONICAL_KEYWORDS.get(raw.strip().casefold())
 
 
 def identifier(value):
@@ -165,12 +171,21 @@ def run(config, source_table, source_publication, start, end, *, write=False, sc
                            "AND d.volume_type = 'true' AND d.opinion_count >= 0 "
                            "GROUP BY d.stat_date,d.keyword,d.country,d.province_name",
                            parameters)
-            series = aggregate_series(cursor, mapper, CATEGORIES)
+            series = aggregate_series(cursor, mapper, CATEGORIES, canonical_keyword)
+        # Match a single-day run even when later dates introduce new keywords.
+        observed = {key: sorted(counts) for key, counts in series.items()}
         series = fill_published_zero_days(series, ready)
         connection.rollback()
         thresholds, count = {}, 0
         for index, (origin, revision) in enumerate(plan, 1):
-            rows = list(day_snapshots(series, origin, CATEGORIES, thresholds))
+            stamp = origin.isoformat()
+            lower = (origin - timedelta(days=LOOKBACK_DAYS)).isoformat()
+            active = {}
+            for key, dates in observed.items():
+                pos = bisect_right(dates, stamp)
+                if pos and dates[pos - 1] >= lower:
+                    active[key] = series[key]
+            rows = list(day_snapshots(active, origin, CATEGORIES, thresholds))
             for row in rows:
                 row['payload']['input_policy'] = INPUT_POLICY
             if write:
