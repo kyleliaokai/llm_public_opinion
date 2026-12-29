@@ -22,7 +22,7 @@ const tab = ref<'veracity' | 'clues'>('veracity')
 const veracityEnabled = () => tab.value === 'veracity'
 const cluesEnabled = () => tab.value === 'clues'
 const stats = useAsync((signal) => getVeracitySummary(filters.params(), signal), () => filters.params(),
-  { datasets: ['veracity'], enabled: veracityEnabled }, { enabled: veracityEnabled })
+  { datasets: ['veracity', 'daily_count'], enabled: veracityEnabled }, { enabled: veracityEnabled })
 const emptySummary: VeracitySummary = {
   sum: { total: 0, true: 0, false: 0, uncertain: 0, unknown: 0 }, daily: [], platforms: [], pathogens: [],
   completed_days: 0, expected_days: 0, complete: false,
@@ -39,6 +39,7 @@ function showPublished() {
 }
 const share = (n: number) => S.value.sum.total ? n / S.value.sum.total : 0
 const order: Label[] = ['true', 'uncertain', 'false']
+const volumeLabels = { ...LABEL_NAME, false: '推算判假' }
 const labelNames: Record<VeracityLabel, string> = { ...LABEL_NAME, unknown: '未分类' }
 const labelColors: Record<VeracityLabel, string> = { ...LABEL_COLOR, unknown: '#88909C' }
 const trendDays = computed(() => S.value.daily.flatMap((day, index, days) => {
@@ -54,7 +55,7 @@ const trendOption = computed<EChartsOption>(() => ({
   xAxis: { type: 'category', data: trendDays.value.map((day) => day.date), show: false },
   yAxis: { type: 'value', axisLabel: { formatter: (v: number) => `${Math.round(v * 100)}%` } },
   series: [
-    { name: '判假率', type: 'line', symbol: 'none', data: trendDays.value.map((d) => d.total ? d.false / d.total : null), lineStyle: { color: LABEL_COLOR.false, width: 2 }, itemStyle: { color: LABEL_COLOR.false } },
+    { name: '推算判假率', type: 'line', symbol: 'none', data: trendDays.value.map((d) => d.total ? d.false / d.total : null), lineStyle: { color: LABEL_COLOR.false, width: 2 }, itemStyle: { color: LABEL_COLOR.false } },
     { name: '存疑率', type: 'line', symbol: 'none', data: trendDays.value.map((d) => d.total ? d.uncertain / d.total : null), lineStyle: { color: LABEL_COLOR.uncertain, width: 2 }, itemStyle: { color: LABEL_COLOR.uncertain } },
   ],
 }))
@@ -132,19 +133,18 @@ function investigate(l: (typeof LEADS)[number]) {
       <section class="verdict">
         <div class="v-head">
           <div>
-            <span class="lbl">全量真伪统计</span>
+            <span class="lbl">总声量</span>
             <b class="num">{{ hasStats ? formatVolume(S.sum.total) : '—' }}</b><small>条</small>
           </div>
           <SourceBadge source="real" />
         </div>
         <div class="split">
-          <div v-for="l in order" :key="l" class="seg-bar" :style="{ flex: S.sum[l], background: LABEL_COLOR[l] }" :title="`${LABEL_NAME[l]} ${S.sum[l]}`"></div>
-          <div v-if="S.sum.unknown" class="seg-bar" :style="{ flex: S.sum.unknown, background: labelColors.unknown }" :title="`未分类 ${S.sum.unknown}`"></div>
+          <div v-for="l in order" :key="l" class="seg-bar" :style="{ flex: S.sum[l], background: LABEL_COLOR[l] }" :title="`${volumeLabels[l]} ${S.sum[l]}`"></div>
         </div>
         <div class="split-legend">
           <div v-for="l in order" :key="l" class="sl">
             <i :style="{ background: LABEL_COLOR[l] }"></i>
-            <span>{{ LABEL_NAME[l] }}</span>
+            <span>{{ volumeLabels[l] }}</span>
             <b class="num">{{ hasStats && S.sum.total ? (share(S.sum[l]) * 100).toFixed(1) + '%' : '—' }}</b>
             <em class="num">{{ hasStats ? formatVolume(S.sum[l]) : '—' }} 条</em>
           </div>
@@ -152,23 +152,22 @@ function investigate(l: (typeof LEADS)[number]) {
             <span>模型名称</span><b>MoritzLaurer</b>
           </div>
         </div>
-        <p v-if="stats.loading.value" class="foot">正在加载判定统计…</p>
+        <p v-if="stats.loading.value" class="foot">正在加载声量统计…</p>
         <p v-else-if="stats.error.value" class="foot">加载失败：{{ stats.error.value }}</p>
-        <p v-else class="foot">{{ stats.meta.value?.note }}<template v-if="S.sum.unknown"> 未分类 {{ formatVolume(S.sum.unknown) }} 条，计入记录总数。</template></p>
         <el-button v-if="canShowPublished" size="small" :disabled="stats.loading.value" @click="showPublished">查看最近已发布的 30 天</el-button>
       </section>
 
       <div class="grid3">
-        <ChartCard title="判假率与存疑率走势" source="real" :loading="stats.loading.value" :has-data="!!S.sum.total" :error="stats.error.value" :empty="!S.sum.total" @retry="stats.reload()"><EChart :option="trendOption" height="200px" /></ChartCard>
-        <ChartCard title="各平台判假率" subtitle="判假条数 / 分类记录条数" source="real" :loading="stats.loading.value" :has-data="!!S.platforms.length" :error="stats.error.value" :empty="!S.platforms.length" @retry="stats.reload()">
+        <ChartCard title="推算判假率与存疑率走势" source="real" :loading="stats.loading.value" :has-data="!!S.sum.total" :error="stats.error.value" :empty="!S.sum.total" @retry="stats.reload()"><EChart :option="trendOption" height="200px" /></ChartCard>
+        <ChartCard title="各平台推算判假率" subtitle="推算判假声量 / 总声量" source="real" :loading="stats.loading.value" :has-data="!!S.platforms.length" :error="stats.error.value" :empty="!S.platforms.length" @retry="stats.reload()">
           <ul class="rank">
             <li v-for="p in S.platforms.slice(0, 7)" :key="p.name"><span class="nm">{{ p.name }}</span>
               <span class="bar"><i :style="{ width: (p.rate / (S.platforms[0]?.rate || 1)) * 100 + '%' }"></i></span><b class="num">{{ (p.rate * 100).toFixed(1) }}%</b></li>
           </ul>
         </ChartCard>
-        <ChartCard title="各病原判假率" source="real" :loading="stats.loading.value" :has-data="!!S.pathogens.length" :error="stats.error.value" :empty="!S.pathogens.length" @retry="stats.reload()">
+        <ChartCard title="各病原推算判假率" source="real" :loading="stats.loading.value" :has-data="!!S.pathogens.length" :error="stats.error.value" :empty="!S.pathogens.length" @retry="stats.reload()">
           <ul class="rank">
-            <li v-for="p in S.pathogens" :key="p.name"><span class="nm">{{ p.name }}</span>
+            <li v-for="p in S.pathogens.slice(0, 5)" :key="p.name"><span class="nm">{{ p.name }}</span>
               <span class="bar"><i :style="{ width: (p.rate / (S.pathogens[0]?.rate || 1)) * 100 + '%' }"></i></span><b class="num">{{ (p.rate * 100).toFixed(1) }}%</b></li>
           </ul>
         </ChartCard>
