@@ -7,6 +7,11 @@ const P = (code: string, sort: number, color: string | null): PathogenOpt =>
 const PATHOGENS = [P('influenza', 1, '#2a78d6'), P('covid19', 2, '#eb6834'), P('mycoplasma', 8, null), P('hiv', 20, null)]
 
 describe('colors', () => {
+  it('keeps explicitly selected pathogens visible without a preset color', () => {
+    const out = foldSeries([{ pathogen: 'mycoplasma', values: [1] }], PATHOGENS, ['mycoplasma'])
+    expect(out[0]).toMatchObject({ name: 'mycoplasma', values: [1] })
+  })
+
   it('folds uncolored pathogens into 其他 preserving sort', () => {
     const out = foldSeries([{ pathogen: 'mycoplasma', values: [1, 2] }, { pathogen: 'covid19', values: [3, 4] }, { pathogen: 'hiv', values: [5, 6] }], PATHOGENS)
     expect(out.map((s) => s.key)).toEqual(['covid19', '__other'])

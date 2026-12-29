@@ -5,16 +5,18 @@ import { useOverviewTrend } from './useOverviewTrend'
 import EChart from '@/components/charts/EChart.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
 import { useMetaStore } from '@/stores/meta'
+import { useFiltersStore } from '@/stores/filters'
 import { foldSeries } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 
 defineProps<{ expanded?: boolean }>()
 const meta = useMetaStore()
+const filters = useFiltersStore()
 const { data, meta: m, loading, error, reload } = useOverviewTrend()
 
 const slices = computed(() => {
   if (!data.value) return []
-  const folded = foldSeries(data.value.series, meta.pathogens)
+  const folded = foldSeries(data.value.series, meta.pathogens, filters.pathogens)
   const rows = folded.map((s) => ({ key: s.key, name: s.name, color: s.color, value: s.values.reduce((a, b) => a + b, 0) }))
     .filter((r) => r.value > 0)
   const total = rows.reduce((a, r) => a + r.value, 0)

@@ -1,5 +1,5 @@
 import type { PathogenOpt } from '@/api/types'
-import { NO_DATA, OTHER_COLOR, SEQ_RAMP, VOLUME_CLASS_COLORS } from '@/theme/chart'
+import { NO_DATA, OTHER_COLOR, SEQ_RAMP, SERIES_COLORS, VOLUME_CLASS_COLORS } from '@/theme/chart'
 
 export interface FoldedSeries { key: string; name: string; color: string; values: number[] }
 
@@ -7,17 +7,23 @@ export function pathogenColor(code: string, pathogens: PathogenOpt[]): string | 
   return pathogens.find((p) => p.code === code)?.color ?? null
 }
 
-export function foldSeries<T extends { pathogen: string; values: number[] }>(series: T[], pathogens: PathogenOpt[]): FoldedSeries[] {
+export function foldSeries<T extends { pathogen: string; values: number[] }>(
+  series: T[], pathogens: PathogenOpt[], selected: string[] = [],
+): FoldedSeries[] {
   const byCode = new Map(pathogens.map((p) => [p.code, p]))
   const colored: { s: T; p: PathogenOpt }[] = []
   let other: number[] | null = null
   for (const s of series) {
     const p = byCode.get(s.pathogen)
-    if (p?.color) colored.push({ s, p })
+    if (p && (p.color || selected.includes(p.code))) colored.push({ s, p })
     else other = other ? other.map((v, i) => v + (s.values[i] ?? 0)) : [...s.values]
   }
   colored.sort((a, b) => a.p.sort - b.p.sort)
-  const out: FoldedSeries[] = colored.map(({ s, p }) => ({ key: p.code, name: p.name_zh, color: p.color!, values: s.values }))
+  const used = new Set(colored.map(({ p }) => p.color))
+  const available = SERIES_COLORS.filter(color => !used.has(color))
+  const out: FoldedSeries[] = colored.map(({ s, p }, i) => ({
+    key: p.code, name: p.name_zh, color: p.color ?? available.shift() ?? SERIES_COLORS[i % SERIES_COLORS.length]!, values: s.values,
+  }))
   if (other) out.push({ key: '__other', name: '其他', color: OTHER_COLOR, values: other })
   return out
 }
