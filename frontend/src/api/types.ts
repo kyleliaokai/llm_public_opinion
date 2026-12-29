@@ -35,7 +35,7 @@ export interface PathogenOpt { code: string; name_zh: string; name_en: string | 
 export interface CountryOpt { iso3: string; name_zh: string; name_en: string | null; continent: string | null; lon: number | null; lat: number | null; volume: number }
 export interface ProvinceOpt { code: string; name_zh: string; short_name: string; volume: number }
 export interface Range { start: string; end: string }
-export interface FilterDictionaries { pathogens: PathogenOpt[]; countries: CountryOpt[]; provinces: ProvinceOpt[] }
+export interface FilterDictionaries { pathogens: PathogenOpt[]; countries: CountryOpt[]; provinces: ProvinceOpt[]; keyword_dictionary: VolumeKeyword[] }
 
 export interface OverviewWarning { warning_grade?: number; keyword: string; date: string; country: string | null; country_name: string; province: string | null; province_name: string | null }
 export interface Kpi { key: 'volume' | 'countries' | 'pathogens' | 'alarms'; label: string; value: number | null; unit: string; change: number | null; change_kind: 'pct' | 'abs'; spark: number[]; source: Source; note: string | null; warnings?: OverviewWarning[] }

@@ -1,13 +1,28 @@
 import hashlib
 import json
 import unicodedata
+from functools import lru_cache
 
 
+@lru_cache(maxsize=4096)
 def fold(s: str) -> str:
     """Accent-strip, lowercase, trim and collapse whitespace."""
     s = unicodedata.normalize("NFKD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return " ".join(s.lower().split())
+
+
+def keyword_aliases(entries):
+    """Prefer explicit keywords. Shared translations belong to the first workbook row."""
+    aliases = {fold(item["keyword"]): item["keyword"] for item in entries}
+    for item in entries:
+        for name in (item.get("en"), item.get("pt"), *item.get("aliases", [])):
+            if name:
+                aliases.setdefault(fold(name), item["keyword"])
+    for item in entries:
+        if item.get("code"):
+            aliases.setdefault(fold(item["code"]), item["keyword"])
+    return aliases
 
 
 class Normalizer:

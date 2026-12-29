@@ -7,7 +7,7 @@ def test_meta_as_of(client):
 def test_meta_pathogens_ordered_with_volume(client):
     r = client.get("/api/meta/pathogens").json()
     assert r["meta"]["source"] == "mock"
-    assert [p["code"] for p in r["data"]][:2] == ["influenza", "covid19"]
+    assert [p["code"] for p in r["data"]][:2] == ["influenza", "h1n1"]
     assert all("volume" in p for p in r["data"])
 
 
@@ -39,10 +39,10 @@ def test_unknown_country_is_422(client):
 
 
 def test_opinions_filter_country_and_pathogen(client):
-    r = client.get("/api/opinions", params={"country": "BRA", "pathogens": "rsv", "start": "2026-09-01"}).json()
+    r = client.get("/api/opinions", params={"country": "BRA", "pathogens": "rsv_short", "start": "2026-09-01"}).json()
     assert r["meta"]["source"] == "real" and r["data"]["total"] == 1
     item = r["data"]["items"][0]
-    assert item["country_name"] == "巴西" and set(item["pathogens"]) >= {"influenza", "rsv", "covid19"}
+    assert item["country_name"] == "巴西" and set(item["pathogens"]) >= {"influenza", "rsv_short", "covid19"}
 
 
 def test_opinions_china_province(client):

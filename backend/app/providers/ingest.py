@@ -12,7 +12,8 @@ from app.store.schema import ingest_job, meta_kv, veracity_day_state
 from app.sync.mysql_veracity import MySQLVeracitySource
 from app.sync.monitor import DETAILS
 from app.sync.source import MySQLSource
-from app.sync.veracity import SYMPTOMS, veracity_cache_identity
+from app.dicts.volume_keywords import SYMPTOMS, matching_aliases
+from app.sync.veracity import veracity_cache_identity
 from app.embedded.providers import EmbeddedResults
 
 
@@ -176,5 +177,5 @@ def query_dictionaries(engine: Engine, settings: Settings, limit: int) -> dict:
             "pending_occurrences": snapshot.get("pending_occurrences", 0),
             "pending_coverage": snapshot.get("pending_coverage"),
             "pathogens": list_pathogens(engine, enabled_only=False), "countries": list_countries(engine),
-            "symptoms": [{"name": name, "aliases": list(aliases)} for name, aliases in SYMPTOMS.items()],
+            "symptoms": [{"name": name, "aliases": matching_aliases([name])} for name in SYMPTOMS],
             "readonly": True}

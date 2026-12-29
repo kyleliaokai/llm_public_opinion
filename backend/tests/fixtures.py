@@ -27,7 +27,7 @@ OVERSEAS = [
     _row(1, "covid-19", "美国", None, "2025-01-01 00:00:00", scope="o"),
     _row(2, "gripe;influenza;vsr;covid-19", "巴西", None, "2026-09-11 13:05:55", scope="o"),
     _row(3, "influenza", "火星", None, "2026-05-01 08:00:00", scope="o"),
-    _row(4, "covid-19;sars", "美国", None, "2026-06-01 12:00:00", scope="o"),
+    _row(4, "covid-19;sars;unknown", "美国", None, "2026-06-01 12:00:00", scope="o"),
 ]
 
 
@@ -72,3 +72,8 @@ class FakeSource:
 
     def count_daily_count(self):
         return self.daily_count_rows
+
+    def fetch_daily_count(self):
+        for index in range(self.daily_count_rows):
+            yield {"id": index + 1, "stat_date": "2026-09-11", "scope": "domestic",
+                   "country": "中国", "keyword": "甲流", "opinion_count": 1}

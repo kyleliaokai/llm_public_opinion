@@ -27,8 +27,8 @@ def test_deterministic(engine):
 
 
 def test_dictionary_driven_new_pathogen_appears(engine):
-    add_pathogen(engine, code="zika", category="vector_borne", name_zh="寨卡")
-    assert "zika" in MockVolumeProvider(engine).by_pathogen(F30)
+    add_pathogen(engine, code="test_new_pathogen", category="vector_borne", name_zh="测试新增病原")
+    assert "test_new_pathogen" in MockVolumeProvider(engine).by_pathogen(F30)
 
 
 def test_china_equals_sum_of_provinces(engine):

@@ -1,11 +1,11 @@
 import json
 from pathlib import Path
 
-import yaml
 from sqlalchemy import Engine, func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from app.dicts.normalize import fold
+from app.dicts.volume_keywords import KEYWORD_ALIASES, PATHOGENS
 from app.store.schema import country, country_alias, pathogen, pathogen_alias, province, province_alias
 
 SEEDS_DIR = Path(__file__).resolve().parents[2] / "seeds"
@@ -22,22 +22,37 @@ def _upsert_ignore(conn, table, rows):
         conn.execute(insert(table).on_conflict_do_nothing(), rows)
 
 
-def seed_dicts(engine: Engine, seeds_dir: Path) -> None:
-    with engine.begin() as conn:
-        items = yaml.safe_load((seeds_dir / "pathogens.yaml").read_text(encoding="utf-8"))
-        existing = set(conn.execute(select(pathogen.c.code)).scalars())
-        sort = conn.execute(select(func.max(pathogen.c.sort))).scalar() or 0
-        for p in items:
-            if p["code"] in existing:
-                continue
+def _seed_pathogens(conn):
+    existing = {row.code: row for row in conn.execute(select(pathogen))}
+    sort = max((row.sort for row in existing.values()), default=0)
+    for word, item in PATHOGENS.items():
+        code = item["code"]
+        current = existing.get(code)
+        if current is None:
             sort += 1
             conn.execute(pathogen.insert().values(
-                code=p["code"], name_zh=p["name_zh"], name_en=p.get("name_en"), category=p["category"],
-                color=p.get("color"), sort=sort, enabled=True))
-            existing.add(p["code"])
-            aliases = list(p.get("aliases", [])) + [p["code"], p["name_zh"]]
-            _upsert_ignore(conn, pathogen_alias,
-                           [{"alias_folded": fold(a), "alias_raw": a, "pathogen_code": p["code"]} for a in aliases])
+                code=code, name_zh=word, name_en=item.get("en"), category=item["group"],
+                color=item.get("color"), sort=sort, enabled=True))
+        elif current.name_zh in (word, item.get("previous_name")):
+            if current.name_zh != word or current.name_en != item.get("en"):
+                conn.execute(pathogen.update().where(pathogen.c.code == code).values(
+                    name_zh=word, name_en=item.get("en")))
+
+    # Reassign old broad matches such as 甲流 → 流感 to their own workbook rows.
+    aliases = {row.alias_folded: row.pathogen_code for row in conn.execute(select(pathogen_alias))}
+    changes = []
+    for alias, word in KEYWORD_ALIASES.items():
+        if word in PATHOGENS and aliases.get(alias) != PATHOGENS[word]["code"]:
+            changes.append(dict(alias_folded=alias, alias_raw=alias, pathogen_code=PATHOGENS[word]["code"]))
+    if changes:
+        stmt = insert(pathogen_alias)
+        conn.execute(stmt.on_conflict_do_update(index_elements=["alias_folded"],
+                     set_={"pathogen_code": stmt.excluded.pathogen_code}), changes)
+
+
+def seed_dicts(engine: Engine, seeds_dir: Path) -> None:
+    with engine.begin() as conn:
+        _seed_pathogens(conn)
 
         if _empty(conn, province):
             items = json.loads((seeds_dir / "provinces.json").read_text(encoding="utf-8"))

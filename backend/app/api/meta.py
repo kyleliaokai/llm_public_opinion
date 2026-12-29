@@ -8,6 +8,7 @@ from app.api.deps import get_as_of
 from app.core.envelope import envelope
 from app.core.filters import FilterContext, Filters, parse_filters
 from app.dicts.repo import list_countries, list_pathogens, list_provinces
+from app.dicts.volume_keywords import KEYWORD_DICTIONARY
 from app.store.db import meta_get
 from app.store.schema import daily_count, opinion, veracity_daily
 
@@ -53,6 +54,7 @@ def dictionaries(request: Request):
     }
     data = {key: [{**{field: row[field] for field in columns}, "volume": 0} for row in rows]
             for key, (rows, columns) in fields.items()}
+    data["keyword_dictionary"] = list(KEYWORD_DICTIONARY)
     return envelope(data, source="real", as_of=date.today())
 
 
