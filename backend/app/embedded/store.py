@@ -9,15 +9,16 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from app.dicts.repo import load_normalizer
+from app.dicts.volume_keywords import DICTIONARY_VERSION
 from app.sync.source import MySQLSource
 
 CURRENT = ContextVar('analytical_snapshot', default=None)
-FORMAT = 1
+FORMAT = 2
 
 
 def identity(settings):
-    value = (MySQLSource(settings).ingest_identity(), settings.mysql_veracity_table,
-             settings.mysql_publication_table, settings.mysql_volume_warning_table)
+    value = (FORMAT, MySQLSource(settings).ingest_identity(), settings.mysql_doubtful_daily_count_table,
+             settings.mysql_publication_table, settings.mysql_volume_warning_table, DICTIONARY_VERSION)
     return hashlib.sha256(repr(value).encode()).hexdigest()
 
 

@@ -3,6 +3,7 @@ from sqlalchemy import delete, update
 
 from app.dicts.repo import list_pathogens, load_normalizer
 from app.dicts.seed import SEEDS_DIR, seed_dicts
+from app.dicts.volume_keywords import KEYWORD_CATEGORY, PATHOGENS, SYMPTOMS, canonical_keyword
 from app.store.schema import pathogen, pathogen_alias
 
 
@@ -13,13 +14,13 @@ def test_fold_strips_accents_case_space():
 
 def test_pathogens_multilabel_and_unmatched(normalizer):
     codes, miss = normalizer.pathogens("influenza;gripe;vsr;covid-19;rinovírus;vírus sincicial respiratório;sars-cov-2")
-    assert codes == ["influenza", "rsv", "covid19", "rhinovirus"]
+    assert codes == ["influenza", "rsv_short", "covid19", "rhinovirus", "rsv", "sars_cov_2"]
     assert miss == []
-    codes, miss = normalizer.pathogens("covid-19;sars")
-    assert codes == ["covid19"] and miss == ["sars"]
+    codes, miss = normalizer.pathogens("covid-19;sars;未知词")
+    assert codes == ["covid19", "sars"] and miss == ["未知词"]
     assert normalizer.pathogens(None) == ([], [])
     assert normalizer.pathogens("基孔肯雅") == (["chikungunya"], [])
-    assert normalizer.pathogens("novo coronavírus") == (["covid19"], [])
+    assert normalizer.pathogens("novo coronavírus") == (["novel_coronavirus"], [])
 
 
 def test_region_resolution(normalizer):
@@ -39,9 +40,26 @@ def test_all_overseas_country_names_resolve(normalizer):
 
 def test_seed_is_idempotent(engine):
     seed_dicts(engine, SEEDS_DIR)
-    assert len(list_pathogens(engine)) == 21
-    assert [p["code"] for p in list_pathogens(engine)][:3] == ["influenza", "covid19", "chikungunya"]
-    assert list_pathogens(engine)[7]["color"] is None
+    items = list_pathogens(engine)
+    assert len(items) == 98 and len(SYMPTOMS) == 52 and len(KEYWORD_CATEGORY) == 150
+    assert [p["name_zh"] for p in items] == list(PATHOGENS)
+    mapper = load_normalizer(engine)
+    for item in items:
+        assert mapper.pathogens(item["name_zh"]) == ([item["code"]], [])
+    assert mapper.pathogens(";".join(SYMPTOMS))[0] == []
+
+
+def test_old_aliases_are_split_and_shared_translations_count_once(engine):
+    with engine.begin() as conn:
+        conn.execute(update(pathogen_alias).where(pathogen_alias.c.alias_folded.in_(["甲流", "乙流", "h1n1"]))
+                     .values(pathogen_code="influenza"))
+        conn.execute(update(pathogen).where(pathogen.c.code == "mers").values(name_zh="MERS（中东呼吸综合征）"))
+    seed_dicts(engine, SEEDS_DIR)
+    assert load_normalizer(engine).pathogens("甲流;乙流;流感;h1n1") == (
+        ["influenza_a", "influenza_b", "influenza", "h1n1"], [])
+    assert next(p for p in list_pathogens(engine) if p["code"] == "mers")["name_zh"] == "MERS"
+    assert canonical_keyword(" FEVER ") == "发热"
+    assert canonical_keyword("发烧") == "发烧"
 
 
 def test_seed_adds_mers_to_existing_dictionary_without_overwriting_settings(engine):
@@ -59,7 +77,7 @@ def test_seed_adds_mers_to_existing_dictionary_without_overwriting_settings(engi
     assert [p for p in after if p["code"] != "mers"] == before
     mers = next(p for p in after if p["code"] == "mers")
     assert mers["enabled"] and mers["category"] == "respiratory" and mers["color"]
-    assert mers["sort"] == 43
+    assert mers["sort"] == max(item["sort"] for item in before) + 1
     assert load_normalizer(engine).pathogens(
         "MERS;mers-cov;中东呼吸综合征;中东呼吸综合征冠状病毒;Middle East respiratory syndrome"
-    ) == (["mers"], [])
+    ) == (["mers", "mers_cov", "mers_syndrome", "mers_coronavirus"], [])

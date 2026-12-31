@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     mysql_charset: str = "utf8mb4"
     mysql_connect_timeout: int = Field(default=15, ge=1, le=31536000)
     mysql_read_timeout: int = Field(default=300, ge=1)
-    mysql_veracity_table: str = "public_opinion_veracity_daily"
+    mysql_doubtful_daily_count_table: str = "public_opinion_doubtful_daily_count"
     mysql_publication_table: str = "public_opinion_publication_daily"
     local_db_path: str = "backend/local.db"
     sync_enabled: bool = True
@@ -64,7 +64,7 @@ class Settings(BaseSettings):
 
     @field_validator("mysql_database", "mysql_warning_database", "mysql_daily_count_table",
                      "mysql_domestic_table", "mysql_overseas_table", "mysql_warning_table",
-                     "mysql_veracity_table", "mysql_publication_table", "mysql_volume_warning_table")
+                     "mysql_doubtful_daily_count_table", "mysql_publication_table", "mysql_volume_warning_table")
     @classmethod
     def _identifier(cls, v: str) -> str:
         if not v or len(v) > 64 or not all(char.isascii() and (char.isalnum() or char == "_") for char in v):

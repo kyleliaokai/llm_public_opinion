@@ -13,6 +13,7 @@ from app.store.db import meta_get
 from app.store.results import prepared_days
 from app.store.schema import result_daily, result_day_state, result_volume
 from app.core.date_ranges import latest_three_years
+from app.dicts.volume_keywords import canonical_keyword
 from app.providers.cache import QueryCache
 from app.sync.source import MySQLSource
 
@@ -82,11 +83,28 @@ class ResultSource(MySQLSource):
 
     def remote_daily_counts(self, start: date, end: date) -> list[dict]:
         """Online queries must not mistake old empty local partitions for source data."""
-        return self._daily_cache.get((start, end), lambda: self.query(
-            "SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
-            f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
-            "GROUP BY stat_date, scope, keyword, province_name, country",
-            (start.isoformat(), (end + timedelta(days=1)).isoformat())))
+        def load():
+            # GROUP BY includes the day, so disjoint batches need no further aggregation.
+            # Keep them in one transaction and only cache a complete result.
+            sql = ("SELECT stat_date, scope, keyword, province_name, country, SUM(opinion_count) AS opinion_count "
+                   f"FROM {self.true_volume_table} WHERE stat_date >= %s AND stat_date < %s "
+                   "GROUP BY stat_date, scope, keyword, province_name, country")
+            rows = []
+            lower, stop = start, end + timedelta(days=1)
+            connection = self._conn()
+            try:
+                connection.begin()
+                with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+                    while lower < stop:
+                        upper = lower + min(timedelta(days=15), stop - lower)
+                        self._run(cursor, sql, (lower.isoformat(), upper.isoformat()))
+                        rows.extend(cursor.fetchall())
+                        lower = upper
+                return rows
+            finally:
+                connection.close()
+
+        return self._daily_cache.get((start, end), load)
 
     def ingest_country_volume(self, start: date | None, end: date | None) -> dict:
         def load():
@@ -186,19 +204,32 @@ class ResultSource(MySQLSource):
         if not keywords:
             return []
         table = f"`{self._settings.mysql_database}`.`{self._settings.mysql_volume_warning_table}`"
-        region = 'country_code=%s' if country else "country_code<>''"
-        params = ((country,) if country else ()) + (province or '', origin, *keywords)
+        # None selects the country carousel, while '' selects the global aggregate.
+        region = 'country_code=%s' if country is not None else "country_code<>''"
+        params = ((country,) if country is not None else ()) + (province or '', origin, *keywords)
         sql = (f"SELECT {','.join(COLUMNS)} FROM {table} WHERE {region} "
                'AND province_code=%s AND origin_date=%s AND keyword IN (' + ','.join(['%s'] * len(keywords)) + ')')
         return self._cached(('overview-country-forecasts-arrays-v1', *params),
                             lambda: [response_row(row, KEYWORD_CATEGORY) for row in self.query(sql, params)])
 
+    def _warning_spellings(self):
+        # Resolve actual spellings once so the history query can use (scope, keyword, stat_date).
+        rows = self.query(f'SELECT DISTINCT scope,keyword FROM {self.daily_count_table}')
+        return [(row['scope'], row['keyword'], canonical_keyword(row['keyword'])) for row in rows]
+
     def warning_observation_data(self, country, province, keywords, start, end):
-        placeholders = ','.join(['%s'] * len(keywords))
+        selected = set(keywords)
+        spellings = self._cached(('warning-spellings',), self._warning_spellings)
+        scopes = sorted({scope for scope, _, word in spellings if word in selected})
+        aliases = sorted({raw for _, raw, word in spellings if word in selected})
+        if not aliases:
+            return [], []
+        scope_params = ','.join(['%s'] * len(scopes))
+        keyword_params = ','.join(['%s'] * len(aliases))
         raw = self.query('SELECT stat_date,keyword,country,province_name,SUM(opinion_count) AS opinion_count '
-                         f'FROM {self.true_volume_table} WHERE keyword IN ({placeholders}) '
+                         f'FROM {self.true_volume_table} WHERE scope IN ({scope_params}) AND keyword IN ({keyword_params}) '
                          'AND stat_date BETWEEN %s AND %s AND opinion_count>=0 '
-                         'GROUP BY stat_date,keyword,country,province_name', (*keywords, start, end))
+                         'GROUP BY stat_date,keyword,country,province_name', (*scopes, *aliases, start, end))
         table = f'`{self._settings.mysql_database}`.`{self._settings.mysql_publication_table}`'
         days = self.query(f"SELECT stat_date FROM {table} WHERE status='published' AND schema_version=2 "
                           'AND stat_date BETWEEN %s AND %s', (start, end))
@@ -208,7 +239,7 @@ class ResultSource(MySQLSource):
         settings = self._settings
         if dataset == "veracity":
             table = settings.mysql_publication_table
-            query = ("SELECT COUNT(*) AS days,SUM(sample_count) AS rows_count,MIN(stat_date) AS first,"
+            query = ("SELECT COUNT(*) AS days,NULL AS rows_count,MIN(stat_date) AS first,"
                      "MAX(stat_date) AS latest,MAX(updated_at) AS updated_at FROM "
                      f"`{settings.mysql_database}`.`{table}` WHERE status='published' AND schema_version=2")
         elif dataset == "volume_warning":
@@ -219,18 +250,19 @@ class ResultSource(MySQLSource):
         else:
             raise ValueError("Unknown publication dataset")
         row = self._cached(("publication-status", dataset), lambda: self.query(query)[0])
-        return {"days": int(row["days"]), "rows": int(row["rows_count"] or 0),
+        return {"days": int(row["days"]), "rows": int(row["rows_count"]) if row["rows_count"] is not None else None,
                 **{name: str(row[name]) if row[name] is not None else None for name in ("first", "latest", "updated_at")}}
 
     def ingest_total(self, dataset: str) -> dict:
         """Whole-table business totals, independent of local partitions and page filters."""
         settings = self._settings
+        if dataset == "veracity":
+            total = sum(row["total"] for row in self.ingest_daily_series(dataset))
+            return {"total": total, "estimated": False}
         table, expression = {
             "domestic": (self._opinion_tables["domestic"], "COUNT(*)"),
             "overseas": (self._opinion_tables["overseas"], "COUNT(*)"),
             "daily_count": (self.true_volume_table, "COALESCE(SUM(opinion_count), 0)"),
-            "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`",
-                         "COALESCE(SUM(sample_count), 0)"),
         }[dataset]
 
         def load():
@@ -254,9 +286,13 @@ class ResultSource(MySQLSource):
             table = self._opinion_tables[dataset]
             day = "LEFT(REPLACE(pub_time, '/', '-'), 10)"
             sql = f"SELECT {day} AS day, COUNT(*) AS total FROM {table} GROUP BY {day}"
+        elif dataset == "veracity":
+            sql = (f"SELECT p.stat_date AS day, COALESCE(d.total, 0) AS total FROM {self.publication_table} p "
+                   f"LEFT JOIN (SELECT stat_date, SUM(opinion_count) AS total FROM {self.daily_count_table} "
+                   "WHERE volume_type='total' GROUP BY stat_date) d ON d.stat_date=p.stat_date "
+                   "WHERE p.status='published' AND p.schema_version=2")
         else:
             table, day, amount = {
-                "veracity": (f"`{settings.mysql_database}`.`{settings.mysql_veracity_table}`", "stat_date", "SUM(sample_count)"),
                 "daily_count": (self.true_volume_table, "stat_date", "SUM(opinion_count)"),
                 "volume_warning": (f"`{settings.mysql_database}`.`{settings.mysql_volume_warning_table}`", "origin_date", "COUNT(*)"),
             }[dataset]
@@ -270,13 +306,6 @@ class ResultSource(MySQLSource):
                 with connection.cursor(pymysql.cursors.DictCursor) as cursor:
                     self._run(cursor, sql)
                     values = {str(row["day"])[:10]: int(row["total"]) for row in cursor.fetchall()}
-                    if dataset == "veracity":
-                        # Only a completed publication with zero samples can establish a missing zero day.
-                        self._run(cursor, f"SELECT stat_date FROM `{settings.mysql_database}`."
-                                  f"`{settings.mysql_publication_table}` WHERE status='published' "
-                                  "AND schema_version=2 AND sample_count=0")
-                        for row in cursor.fetchall():
-                            values.setdefault(str(row["stat_date"])[:10], 0)
                     for day, total in values.items():
                         date.fromisoformat(day)
                         if total < 0:

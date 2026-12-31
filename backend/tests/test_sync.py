@@ -8,8 +8,9 @@ from tests.fixtures import DOMESTIC, OVERSEAS, WARNING, FakeSource
 
 
 def test_sync_writes_cache_and_meta(engine):
-    r = run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING))
+    r = run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING, daily_count_rows=1))
     assert r.status == "success" and r.rows_warning == 3
+    assert count(engine, "daily_count", pathogen_code="influenza_a") == 1
     assert meta_get(engine, "as_of") == "2026-09-11"
     assert meta_get(engine, "last_sync_status") == "success"
     assert count(engine, "opinion_pathogen", pathogen_code="chikungunya") == 1
@@ -20,7 +21,7 @@ def test_sync_writes_cache_and_meta(engine):
 def test_dirty_rows_are_counted_not_fatal(engine):
     r = run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING))
     assert r.skipped == 1  # 坏时间
-    assert pending(engine, "pathogen", "sars") == 1
+    assert pending(engine, "pathogen", "unknown") == 1
     assert pending(engine, "country", "火星") == 1
     assert count(engine, "opinion") == len(DOMESTIC) + len(OVERSEAS) - 1
 
@@ -40,7 +41,7 @@ def test_resync_replaces_rather_than_duplicates(engine):
     run_sync(engine, FakeSource(DOMESTIC, OVERSEAS, WARNING))
     assert count(engine, "opinion") == len(DOMESTIC) + len(OVERSEAS) - 1
     assert count(engine, "flu_warning") == 3
-    assert pending(engine, "pathogen", "sars") == 1
+    assert pending(engine, "pathogen", "unknown") == 1
 
 
 def test_mysql_source_only_issues_readonly_sql():

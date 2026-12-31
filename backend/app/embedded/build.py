@@ -13,6 +13,7 @@ import pymysql.cursors
 
 from app.dicts.repo import load_normalizer
 from app.embedded.store import FORMAT, identity, options
+from app.sync.mysql_veracity import volume_counts
 from app.sync.runner import sync_lock
 from app.sync.source import MySQLSource
 
@@ -139,54 +140,52 @@ def build_snapshot(settings, engine, stop=None):
             with connection.cursor() as cursor:
                 cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
                 cursor.execute('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY')
-            db.execute('CREATE TABLE publication(stat_date DATE, sample_count BIGINT, revision VARCHAR, updated_at VARCHAR)')
-            pub_schema = schema([('stat_date', 'date'), ('sample_count', 'int'), ('revision', 'str'), ('updated_at', 'str')])
+            db.execute('CREATE TABLE publication(stat_date DATE, total_count BIGINT, revision VARCHAR, updated_at VARCHAR)')
+            pub_schema = schema([('stat_date', 'date'), ('total_count', 'int'), ('revision', 'str'), ('updated_at', 'str')])
             published = {}
-            for batch in read(f'SELECT stat_date,sample_count,revision,updated_at FROM {table("publication")} '
+            for batch in read(f'SELECT stat_date,revision,updated_at FROM {source.publication_table} '
                               "WHERE status='published' AND schema_version=2"):
-                rows = [{**row, 'sample_count': int(row['sample_count']), 'updated_at': str(row['updated_at'])} for row in batch]
-                published.update({row['stat_date']: row['sample_count'] for row in rows})
-                insert('publication', rows, pub_schema)
+                published.update({row['stat_date']: row for row in batch})
 
-            db.execute('CREATE TABLE facts(stat_date DATE, platform VARCHAR, codes VARCHAR[], label VARCHAR, '
+            db.execute('CREATE TABLE facts(stat_date DATE, platform VARCHAR, codes VARCHAR[], metric VARCHAR, '
                        'country VARCHAR, province VARCHAR, amount BIGINT)')
-            fact_schema = schema([('stat_date', 'date'), ('platform', 'str'), ('codes', 'codes'), ('label', 'str'),
+            fact_schema = schema([('stat_date', 'date'), ('platform', 'str'), ('codes', 'codes'), ('metric', 'str'),
                                   ('country', 'str'), ('province', 'str'), ('amount', 'int')])
-            totals = defaultdict(int)
-            for batch in read(f'SELECT stat_date,scope,country,province,source,keywords,label,sample_count FROM {table("veracity")}'):
-                rows = []
-                for raw in batch:
-                    iso, province = region(raw['country'], raw['province'] if raw['scope'] != 'overseas' else None)
-                    codes, _ = pathogens(';'.join(json.loads(raw['keywords'])))
-                    amount = int(raw['sample_count'])
-                    if amount < 0:
-                        raise ValueError('Negative sample count')
-                    totals[raw['stat_date']] += amount
-                    rows.append(dict(stat_date=raw['stat_date'], platform=(raw['source'] or '').strip() or '未知来源',
-                                     codes=codes, label={'真': 'true', '假': 'false', '存疑': 'uncertain'}.get(raw['label'], 'unknown'),
-                                     country=iso, province=province, amount=amount))
-                insert('facts', rows, fact_schema)
-                if counts['facts'] % 500000 == 0:
-                    log.info('embedded facts: %s rows', counts['facts'])
-            if any(totals.get(day, 0) != amount for day, amount in published.items()):
-                raise ValueError('Facts and publication counts differ')
-            manifest['sample_count'] = sum(totals.values())
-            log.info('embedded facts validated: %s rows, %s published days', counts.get('facts', 0), len(published))
-
             db.execute('CREATE TABLE volume(stat_date DATE,scope VARCHAR,keyword VARCHAR,province_name VARCHAR,country VARCHAR,'
                        'opinion_count BIGINT,country_iso3 VARCHAR,province_code VARCHAR,pathogen_code VARCHAR)')
             volume_schema = schema([('stat_date', 'date'), ('scope', 'str'), ('keyword', 'str'), ('province_name', 'str'),
                                     ('country', 'str'), ('opinion_count', 'int'), ('country_iso3', 'str'),
                                     ('province_code', 'str'), ('pathogen_code', 'str')])
-            for batch in read('SELECT stat_date,scope,keyword,province_name,country,opinion_count '
-                              f'FROM {source.true_volume_table}'):
-                rows = []
-                for raw in batch:
-                    iso, province = region((raw['country'] or '').strip(), (raw['province_name'] or '').strip())
-                    codes, missed = pathogens(raw['keyword'])
-                    rows.append({**raw, 'opinion_count': int(raw['opinion_count']), 'country_iso3': iso,
-                                 'province_code': province, 'pathogen_code': codes[0] if len(codes) == 1 and not missed else None})
-                insert('volume', rows, volume_schema)
+            # Read daily counts once. Only true rows feed the map, symptoms and forecasts.
+            totals = defaultdict(lambda: {'total': 0, 'true': 0, 'uncertain': 0})
+            for table_name, metric in ((source.daily_count_table, 'volume_type'), (source.doubtful_table, "'uncertain'")):
+                sql = ('SELECT stat_date,scope,keyword,province_name,country,source,opinion_count,'
+                       f'{metric} AS metric FROM {table_name}')
+                for batch in read(sql):
+                    facts, volumes = [], []
+                    for raw in batch:
+                        day, kind, amount = raw['stat_date'], raw['metric'], int(raw['opinion_count'])
+                        iso, province = region((raw['country'] or '').strip(), (raw['province_name'] or '').strip())
+                        codes, missed = pathogens(raw['keyword'])
+                        if kind == 'true':
+                            volumes.append({**raw, 'opinion_count': amount, 'country_iso3': iso, 'province_code': province,
+                                            'pathogen_code': codes[0] if len(codes) == 1 and not missed else None})
+                        if day in published:
+                            if amount < 0:
+                                raise ValueError('Negative veracity volume')
+                            totals[day][kind] += amount
+                            facts.append(dict(stat_date=day, platform=(raw['source'] or '').strip() or '未知来源',
+                                              codes=codes, metric=kind, country=iso, province=province, amount=amount))
+                    if facts:
+                        insert('facts', facts, fact_schema)
+                    if volumes:
+                        insert('volume', volumes, volume_schema)
+            for day, row in published.items():
+                values = totals[day]
+                volume_counts(values['total'], values['true'], values['uncertain'])
+                row.update(total_count=values['total'], updated_at=str(row['updated_at']))
+            insert('publication', list(published.values()), pub_schema)
+            manifest['total_volume'] = sum(row['total_count'] for row in published.values())
             log.info('embedded volume: %s rows', counts.get('volume', 0))
 
             warning_fields = [('country_code', 'str'), ('province_code', 'str'), ('keyword', 'str'), ('origin_date', 'date'),

@@ -24,7 +24,7 @@ def keyword_volume(request: Request, ctx: FilterContext = Depends(parse_filters)
                    days: int = Query(90, ge=30, le=180), keyword: str | None = Query(None),
                    history_mode: Literal['full', 'observed', 'none'] = Query('full')):
     if keyword and keyword.strip() and keyword.strip() not in KEYWORD_CATEGORY:
-        raise HTTPException(status_code=422, detail="请选择中文病原或症状词典中的keyword")
+        raise HTTPException(status_code=422, detail="请选择词表中的病原或症状")
     data = published_volume_warning(request.app.state.engine, request.app.state.settings,
                           get_results(request), ctx.filters, request.app.state.volume_warning_cache, days,
                           explicit_range="start" in request.query_params or "end" in request.query_params,

@@ -12,7 +12,8 @@ from app.store.schema import ingest_job, meta_kv, veracity_day_state
 from app.sync.mysql_veracity import MySQLVeracitySource
 from app.sync.monitor import DETAILS
 from app.sync.source import MySQLSource
-from app.sync.veracity import SYMPTOMS, veracity_cache_identity
+from app.dicts.volume_keywords import SYMPTOMS, matching_aliases
+from app.sync.veracity import veracity_fingerprint
 from app.embedded.providers import EmbeddedResults
 
 
@@ -52,7 +53,7 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
     if isinstance(source, EmbeddedResults):
         source = source.bind()
     identity = MySQLSource(settings).ingest_identity()
-    fingerprint = veracity_cache_identity(engine, MySQLVeracitySource(settings), settings.offline)
+    fingerprint = veracity_fingerprint(engine, MySQLVeracitySource(settings))
     tasks, logs, latest_jobs = {}, [], []
     with engine.connect() as conn:
         snapshot = _snapshot(conn, identity)
@@ -96,7 +97,7 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
     for key, name, database, table in (
         ("domestic", "国内新闻样本", settings.mysql_database, settings.mysql_domestic_table),
         ("overseas", "国外新闻样本", settings.mysql_database, settings.mysql_overseas_table),
-        ("daily_count", "天级声量", settings.mysql_database, settings.mysql_daily_count_table),
+        ("daily_count", "判真声量", settings.mysql_database, settings.mysql_daily_count_table),
     ):
         counts = current.get(key, {"rows": None, "latest": None, "days": None})
         state = tasks["mysql"]
@@ -110,8 +111,8 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
         except pymysql.MySQLError:
             summary = {"days": None, "rows": None, "latest": None, "updated_at": None}
             tasks["veracity"] = {"status": "late", "label": "发布状态暂不可用"}
-    tables.append({"key": "veracity", "name": "真伪已发布数据" if not settings.offline else "真伪离线缓存",
-                   "table": settings.mysql_database + "." + settings.mysql_veracity_table,
+    tables.append({"key": "veracity", "name": "已发布总声量" if not settings.offline else "真伪声量离线缓存",
+                   "table": settings.mysql_database + "." + settings.mysql_daily_count_table,
                    **tasks["veracity"], **dict(summary)})
     forecast_status = {"status": "todo", "label": "离线模式", "rows": None, "latest": None, "days": None}
     if source is not None and not settings.offline:
@@ -129,6 +130,8 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
             for table, future in pending_totals:
                 try:
                     table.update(future.result(), status="ok", label="按需查询 MySQL")
+                    if table["key"] == "veracity":
+                        table["rows"] = table["total"]
                 except pymysql.MySQLError:
                     table.update(total=None, status="late", label="总量查询失败")
     for table in tables:
@@ -137,7 +140,7 @@ def query_ingest(engine: Engine, settings: Settings, log_limit: int, source=None
             table.setdefault("total", None)
         else:
             table.setdefault("total", table.get("rows"))
-        table["unit"] = "条声量" if table["key"] == "daily_count" else "条样本" if table["key"] == "veracity" else "条记录"
+        table["unit"] = "条声量" if table["key"] in {"daily_count", "veracity"} else "条记录"
     coverage = {}
     for key, dictionary, field in (("provinces", list_provinces(engine), "code"),
                                    ("countries", list_countries(engine), "iso3")):
@@ -176,5 +179,5 @@ def query_dictionaries(engine: Engine, settings: Settings, limit: int) -> dict:
             "pending_occurrences": snapshot.get("pending_occurrences", 0),
             "pending_coverage": snapshot.get("pending_coverage"),
             "pathogens": list_pathogens(engine, enabled_only=False), "countries": list_countries(engine),
-            "symptoms": [{"name": name, "aliases": list(aliases)} for name, aliases in SYMPTOMS.items()],
+            "symptoms": [{"name": name, "aliases": matching_aliases([name])} for name in SYMPTOMS],
             "readonly": True}

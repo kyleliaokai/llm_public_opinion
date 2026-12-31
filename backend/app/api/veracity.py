@@ -9,7 +9,7 @@ from app.core.filters import FilterContext, parse_filters
 from app.embedded.store import CURRENT
 from app.providers.symptoms import query_symptoms
 from app.providers.veracity import query_veracity, query_veracity_samples
-from app.sync.mysql_veracity import MySQLVeracitySource
+from app.sync.mysql_veracity import InvalidVolumeCounts, MySQLVeracitySource
 from app.sync.source import MySQLSource
 
 router = APIRouter(prefix="/api/veracity", tags=["veracity"])
@@ -18,17 +18,20 @@ log = logging.getLogger(__name__)
 
 @router.get("/summary")
 def summary(request: Request, ctx: FilterContext = Depends(parse_filters)):
-    if CURRENT.get() is not None:
-        from app.embedded.providers import veracity_summary
-        data = veracity_summary(request.app.state.engine, ctx.filters)
-    else:
-        data = query_veracity(request.app.state.engine, ctx.filters, MySQLVeracitySource(request.app.state.settings),
-                              request.app.state.veracity_cache, offline=request.app.state.settings.offline)
+    try:
+        if CURRENT.get() is not None:
+            from app.embedded.providers import veracity_summary
+            data = veracity_summary(request.app.state.engine, ctx.filters)
+        else:
+            data = query_veracity(request.app.state.engine, ctx.filters, MySQLVeracitySource(request.app.state.settings),
+                                  request.app.state.veracity_cache, offline=request.app.state.settings.offline)
+    except InvalidVolumeCounts as exc:
+        raise HTTPException(503, detail=str(exc)) from None
     notes = [ctx.note, data.get("reason")]
     if not data.get("reason"):
         notes.append("统计来自最近一次完整同步的数据副本" if CURRENT.get() is not None else
                      "离线模式，展示本地缓存" if request.app.state.settings.offline
-                     else "统计来自 MySQL 已发布全量汇总，查询成功后缓存")
+                     else "统计来自 MySQL 已发布日声量")
     if not data["complete"]:
         notes.append(f"所选范围已发布 {data['completed_days']}/{data['expected_days']} 天")
     return envelope(data, source="real", as_of=ctx.as_of, note="；".join(note for note in notes if note))

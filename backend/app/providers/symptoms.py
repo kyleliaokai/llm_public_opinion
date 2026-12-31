@@ -1,18 +1,10 @@
 from sqlalchemy import Engine, case, func, select
 
 from app.core.filters import Filters
+from app.dicts.volume_keywords import SYMPTOMS
 from app.providers.cache import QueryCache
 from app.store.schema import daily_count, province, result_day_state, result_version
 from app.sync.source import MySQLSource
-
-SYMPTOMS = (
-    "鼻塞", "流鼻涕", "打喷嚏", "低烧", "发热", "发烧", "高烧", "乏力", "四肢无力", "浑身无力",
-    "虚弱", "容易累", "干咳", "咳嗽", "咳痰", "痰多", "呼吸困难", "呼吸急促", "胸闷", "嗓子痛",
-    "喉咙痛", "咽喉痛", "咽痛", "嗓子痒", "喉咙痒", "嗓子干", "喉咙干", "咽干", "嗓子发炎",
-    "喉咙发炎", "嗓子哑", "喉咙哑", "吞咽痛", "食欲不振", "全身酸痛", "肌肉酸痛", "骨头痛",
-    "头痛", "头晕", "头昏沉", "头昏", "脑涨", "畏寒", "怕冷", "发冷", "嗜睡", "精神差", "腹泻",
-    "体温上升", "高热", "失去味觉", "味觉丧失",
-)
 
 
 def query_symptoms(engine: Engine, f: Filters, source: MySQLSource, results=None,

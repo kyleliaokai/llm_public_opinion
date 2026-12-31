@@ -70,11 +70,11 @@ def regrade_snapshot(payload, observation, reference, reference_date):
     return result
 
 
-def aggregate_series(rows, normalizer, categories):
+def aggregate_series(rows, normalizer, categories, resolve_keyword=str.strip):
     """Keep national totals separate from province detail, including explicit zero."""
     buckets = defaultdict(dict)
     for row in rows:
-        keyword = (row.get("keyword") or "").strip()
+        keyword = resolve_keyword(row.get("keyword") or "")
         amount = row.get("opinion_count")
         if keyword not in categories or amount is None or amount < 0:
             continue

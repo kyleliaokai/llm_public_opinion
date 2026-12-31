@@ -5,13 +5,15 @@ import { useOverviewTrend } from './useOverviewTrend'
 import EChart from '@/components/charts/EChart.vue'
 import ChartCard from '@/components/common/ChartCard.vue'
 import { useMetaStore } from '@/stores/meta'
+import { useFiltersStore } from '@/stores/filters'
 import { foldSeries } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
 
 const meta = useMetaStore()
+const filters = useFiltersStore()
 const { data, meta: m, loading, error, reload } = useOverviewTrend()
 
-const series = computed(() => (data.value ? foldSeries(data.value.series, meta.pathogens) : []))
+const series = computed(() => (data.value ? foldSeries(data.value.series, meta.pathogens, filters.pathogens) : []))
 const empty = computed(() => !series.value.some((s) => s.values.some((v) => v > 0)))
 
 const option = computed<EChartsOption>(() => {
