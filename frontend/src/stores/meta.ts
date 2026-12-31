@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
-import { getAsOf, getCountries, getPathogens, getProvinces } from '@/api/endpoints'
-import type { AsOfInfo, CountryOpt, PathogenOpt, ProvinceOpt, Range } from '@/api/types'
+import { getAsOf, getCountries, getFilterDictionaries, getPathogens, getProvinces } from '@/api/endpoints'
+import type { AsOfInfo, CountryOpt, PathogenOpt, ProvinceOpt, Range, VolumeKeyword } from '@/api/types'
 
 let optionsSeq = 0
 
@@ -8,6 +8,7 @@ export const useMetaStore = defineStore('meta', {
   state: () => ({
     info: null as AsOfInfo | null,
     pathogens: [] as PathogenOpt[],
+    volumeKeywords: [] as VolumeKeyword[],
     countries: [] as CountryOpt[],
     provinces: [] as ProvinceOpt[],
     error: null as string | null,
@@ -19,6 +20,14 @@ export const useMetaStore = defineStore('meta', {
     async loadAsOf(): Promise<string> {
       this.info = (await getAsOf()).data
       return this.info.as_of
+    },
+    async loadDictionaries() {
+      const result = await getFilterDictionaries()
+      this.pathogens = result.data.pathogens
+      this.volumeKeywords = result.data.keyword_dictionary ?? []
+      this.countries = result.data.countries
+      this.provinces = result.data.provinces
+      this.error = null
     },
     async loadOptions(range: Range) {
       const id = ++optionsSeq

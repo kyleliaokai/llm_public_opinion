@@ -35,13 +35,12 @@ const range = computed({
   get: () => [filters.start, filters.end] as [string, string],
   set: (v: [string, string] | null) => {
     if (v && v[0] && v[1]) filters.setCustom(v[0], v[1])
-    else if (meta.asOf) filters.setPreset('30d', meta.asOf)
+    else if (meta.asOf) filters.setPreset('90d', meta.asOf)
   },
 })
 const presets: { key: Exclude<Preset, 'custom'>; label: string }[] = [
   { key: '30d', label: '近30天' }, { key: '90d', label: '近90天' }, { key: '1y', label: '近1年' }, { key: 'all', label: '全部' },
 ]
-const disabledDate = (d: Date) => !!meta.asOf && d.toISOString().slice(0, 10) > meta.asOf
 </script>
 
 <template>
@@ -76,7 +75,7 @@ const disabledDate = (d: Date) => !!meta.asOf && d.toISOString().slice(0, 10) > 
     </template>
 
     <span class="sp"></span>
-    <span v-if="!showTime" class="fl">时间：全部历史完整周</span>
+    <span v-if="!showTime" class="fl">时间：最新可用数据（历史窗口在页面内选择）</span>
     <template v-if="showTime">
     <span class="fl">时间</span>
     <div class="presets">
@@ -84,7 +83,7 @@ const disabledDate = (d: Date) => !!meta.asOf && d.toISOString().slice(0, 10) > 
         @click="meta.asOf && filters.setPreset(p.key, meta.asOf)">{{ p.label }}</button>
     </div>
     <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" range-separator="至"
-      start-placeholder="开始" end-placeholder="结束" :clearable="false" :disabled-date="disabledDate"
+      start-placeholder="开始" end-placeholder="结束" :clearable="false"
       class="sel-range" :class="{ custom: filters.preset === 'custom' }" />
     </template>
   </div>

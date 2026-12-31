@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { useMetaStore } from '@/stores/meta'
 import { INK, NO_DATA } from '@/theme/chart'
 import { volumeBreaks, volumeColor } from '@/utils/colors'
 import { formatVolume } from '@/utils/format'
@@ -10,6 +11,7 @@ export interface WorldItem { iso3: string; name: string; value: number; surge: b
 
 const props = defineProps<{ items: WorldItem[]; max: number; selected: string | null }>()
 const emit = defineEmits<{ select: [iso3: string] }>()
+const meta = useMetaStore()
 
 const W = 1000
 const geo = shallowRef<WorldDots | null>(null)
@@ -61,7 +63,8 @@ const labels = computed(() => {
   return out
 })
 
-const hover = ref<{ x: number; y: number; item: WorldItem | null; iso: string } | null>(null)
+const hover = ref<{ x: number; y: number; iso: string } | null>(null)
+const hoveredItem = computed(() => hover.value ? byIso.value.get(hover.value.iso) : undefined)
 const box = ref<HTMLDivElement>()
 // keep label text ~11px on screen whatever the rendered map width
 const scale = ref(1)
@@ -76,13 +79,12 @@ function onMove(e: MouseEvent) {
   const iso = t.dataset?.iso
   if (!iso) { hover.value = null; return }
   const r = box.value!.getBoundingClientRect()
-  hover.value = { x: e.clientX - r.left, y: e.clientY - r.top, iso, item: byIso.value.get(iso) ?? null }
+  hover.value = { x: e.clientX - r.left, y: e.clientY - r.top, iso }
 }
 function onClick(e: MouseEvent) {
   const iso = (e.target as SVGElement).dataset?.iso
   if (iso && byIso.value.has(iso)) emit('select', iso)
 }
-const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
 </script>
 
 <template>
@@ -98,7 +100,6 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
         <g v-for="r in rings" :key="r.iso">
           <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" stroke="#fff" stroke-width="3.5" />
           <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="INK" stroke-width="1.4" />
-          <circle :cx="r.x" :cy="r.y" :r="r.r" fill="none" :stroke="INK" stroke-width="1" class="pulse" />
         </g>
         <g v-for="l in labels" :key="l.iso">
           <circle :cx="l.x" :cy="l.y" r="2" :fill="INK" />
@@ -110,10 +111,10 @@ const nameOf = (iso: string) => byIso.value.get(iso)?.name ?? iso
     </svg>
     <VolumeLegend class="legend" :breaks="breaks" />
     <div v-if="hover" class="tip" :style="{ left: hover.x + 12 + 'px', top: hover.y + 12 + 'px' }">
-      <b>{{ nameOf(hover.iso) }}</b>
-      <span class="num">{{ hover.item ? formatVolume(hover.item.value) + ' 条' : '暂无数据' }}</span>
-      <em v-if="hover.item?.surge">▲ 突增</em>
-      <i v-if="hover.item" class="sw" :style="{ background: volumeColor(hover.item.value, breaks) }"></i>
+      <b>{{ hoveredItem?.name || meta.countryByIso(hover.iso)?.name_zh || hover.iso }}</b>
+      <span class="num">{{ hoveredItem ? formatVolume(hoveredItem.value) + ' 条' : '暂无数据' }}</span>
+      <em v-if="hoveredItem?.surge">▲ 突增</em>
+      <i v-if="hoveredItem" class="sw" :style="{ background: volumeColor(hoveredItem.value, breaks) }"></i>
     </div>
   </div>
 </template>
@@ -124,9 +125,6 @@ svg { width: 100%; height: auto; display: block; }
 .dot { cursor: pointer; }
 .lbl { font-size: 11px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .legend { position: absolute; left: 0; bottom: 0; }
-.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
-@keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.8); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: 0; } }
 .tip { position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(14, 23, 38, .08); display: flex; gap: 8px; align-items: baseline; white-space: nowrap; z-index: 2; }
 .tip em { font-style: normal; color: var(--alert); font-weight: 600; }
 .tip .sw { width: 10px; height: 10px; border-radius: 50%; align-self: center; order: -1; }

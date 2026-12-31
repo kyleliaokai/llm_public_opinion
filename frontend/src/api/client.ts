@@ -20,15 +20,16 @@ export function buildUrl(path: string, params?: Params): string {
   return s ? `${path}?${s}` : path
 }
 
-export async function apiGet<T>(path: string, params?: Params): Promise<Envelope<T>> {
+export async function apiGet<T>(path: string, params?: Params, signal?: AbortSignal): Promise<Envelope<T>> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (useAppStore().demoMode) headers['X-Demo-Mode'] = '1'
-  const res = await fetch(buildUrl(path, params), { headers })
+  const res = await fetch(buildUrl(path, params), { headers, signal })
   let body: any = null
   try { body = await res.json() } catch { /* non-JSON error page */ }
   if (!res.ok) {
     throw new ApiError(res.status, detailOf(body, res.status))
   }
+  if (body?.meta?.snapshot) useAppStore().snapshot = body.meta.snapshot
   return body as Envelope<T>
 }
 

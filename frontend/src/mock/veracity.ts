@@ -1,5 +1,4 @@
 // 真伪与线索页的模拟数据。样本原文取自真实判真样本快照；真伪标签、置信度、依据为模拟，
-// 字段结构对应设计文档 §4.8 建议新建的 public_opinion_veracity_daily / _sample。
 import samples from './snapshot/samples.json'
 import sym from './snapshot/symptoms.json'
 

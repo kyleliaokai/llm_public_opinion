@@ -46,7 +46,7 @@ const CHIK: Scenario = {
   ],
 }
 
-// 数字由 utils/volumeForecast.ts 对全球流感周声量计算得到，与预警预测页（全球 · 流感）一致。
+// 智能体工作台的固定演示数据，不代表实时声量或当前预警预测结果。
 const FLU: Scenario = {
   match: /流感|四周|未来|预测|准/,
   title: '全球流感舆情声量未来四周走势',

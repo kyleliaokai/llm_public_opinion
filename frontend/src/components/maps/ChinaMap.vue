@@ -50,7 +50,7 @@ const option = computed((): EChartsOption => {
     },
     visualMap: { type: 'piecewise', show: false, seriesIndex: 0, pieces },
     geo: {
-      map: 'china-yq', nameProperty: 'adcode', roam: false, top: 8, bottom: 34, left: 8, right: 8,
+      map: 'china-yq', nameProperty: 'adcode', roam: false, layoutCenter: ['50%', '47%'], layoutSize: '90%',
       itemStyle: { areaColor: NO_DATA, borderColor: '#FFFFFF', borderWidth: 0.8 },
       emphasis: { label: { show: false }, itemStyle: { areaColor: undefined, borderColor: INK, borderWidth: 1.2 } },
       select: { disabled: true },
@@ -65,7 +65,7 @@ const option = computed((): EChartsOption => {
         data: props.items.map((i) => ({ name: i.code, value: i.value })),
       },
       {
-        type: 'effectScatter', coordinateSystem: 'geo', symbolSize: 7, rippleEffect: { scale: 3, brushType: 'stroke' },
+        type: 'scatter', coordinateSystem: 'geo', symbolSize: 7,
         symbol: 'circle', itemStyle: { color: 'transparent', borderColor: INK, borderWidth: 1.5 }, tooltip: { show: false }, silent: true,
         data: props.items.filter((i) => i.surge && centroids.value[i.code]).map((i) => ({ name: i.code, value: centroids.value[i.code] })),
       } as any,

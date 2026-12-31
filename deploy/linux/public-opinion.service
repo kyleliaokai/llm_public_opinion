@@ -1,0 +1,21 @@
+[Unit]
+Description=Public opinion API and hourly analytical snapshot worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=publicopinion
+Group=publicopinion
+WorkingDirectory=/opt/public-opinion/backend
+EnvironmentFile=/opt/public-opinion/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/public-opinion/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
